@@ -14,6 +14,7 @@ import {
   extractVillageFromSchoolName,
 } from '../utils/certificateHelper';
 import { DatePickerField } from './DatePickerField';
+import { StudentPhotoImg } from './StudentPhotoImg';
 import {
   X,
   Printer,
@@ -239,16 +240,37 @@ export const CasteBirthCertificateModal: React.FC<CasteBirthCertificateModalProp
         </p>
       </div>
 
-      {/* Meta Row: Ref No & Date */}
-      <div className="flex justify-between items-center text-xs font-bold text-slate-800 border-b border-slate-200 pb-2">
-        <div>
-          <span>ಕ್ರ.ಸಂಖ್ಯೆ (Ref No): </span>
-          <span className="font-mono text-blue-900 font-extrabold">{draftRefNo}</span>
+      {/* Meta Row: Ref No, Date & Official Student Photo Box */}
+      <div className="flex justify-between items-start text-xs font-bold text-slate-800 border-b border-slate-200 pb-3 gap-4">
+        <div className="space-y-1.5 pt-1">
+          <div>
+            <span>ಕ್ರ.ಸಂಖ್ಯೆ (Ref No): </span>
+            <span className="font-mono text-blue-900 font-extrabold">{draftRefNo}</span>
+          </div>
+          <div>
+            <span>ದಿನಾಂಕ: </span>
+            <span className="font-mono">{issueDate}</span>
+          </div>
         </div>
-        <div>
-          <span>ದಿನಾಂಕ: </span>
-          <span className="font-mono">{issueDate}</span>
-        </div>
+
+        {/* Official Student Passport Photo Box */}
+        {currentStudent && (
+          <div className="w-24 h-28 border-2 border-dashed border-slate-400 rounded-lg flex items-center justify-center overflow-hidden bg-slate-50 shrink-0">
+            <StudentPhotoImg
+              student={currentStudent}
+              className="w-full h-full object-cover"
+              fallback={
+                <div className="text-[10px] text-slate-400 text-center font-bold p-1 leading-tight">
+                  ವಿದ್ಯಾರ್ಥಿಯ
+                  <br />
+                  ಭಾವಚಿತ್ರ
+                  <br />
+                  (Photo)
+                </div>
+              }
+            />
+          </div>
+        )}
       </div>
 
       {/* Certificate Body Paragraph */}

@@ -32,7 +32,13 @@ import {
   AlertTriangle,
   Copy,
   PrinterCheck,
+  Volume2,
 } from 'lucide-react';
+import {
+  isSpeechSynthesisSupported,
+  speakTcEditConfirmPrompt,
+  stopMarksSpeech,
+} from '../utils/marksVoiceHelper';
 
 interface TransferCertificateModalProps {
   isOpen: boolean;
@@ -132,7 +138,13 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
     const stored = loadStoredTcRecord(dise, currentStudent.id);
 
     if (stored) {
-      setTcData(stored);
+      setTcData({
+        ...stored,
+        field6_penNo:
+          stored.field6_penNo !== undefined
+            ? stored.field6_penNo
+            : currentStudent.penNo || '-',
+      });
     } else {
       const fresh = buildDefaultTcData(currentStudent, schoolRecord, docLang, currentIdx + 1);
       setTcData(fresh);
@@ -156,6 +168,22 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
     setStatusMessage({ text, type });
     setTimeout(() => setStatusMessage(null), 3500);
   };
+
+  // Voice Assistant reminder when Transfer Certificate opens (edit & confirm details)
+  const tcVoiceSupported = useMemo(() => isSpeechSynthesisSupported(), []);
+  useEffect(() => {
+    if (!isOpen) {
+      stopMarksSpeech();
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      speakTcEditConfirmPrompt(docLang, currentStudent?.studentName);
+    }, 220);
+    return () => {
+      window.clearTimeout(timer);
+      stopMarksSpeech();
+    };
+  }, [isOpen]);
 
   if (!isOpen) return null;
 
@@ -242,7 +270,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
     return (
       <div
         ref={certificateRef}
-        className={`bg-white text-black font-serif text-[11px] leading-normal select-text print:text-[10.5px] mx-auto border-4 border-double border-black rounded-lg p-2.5 sm:p-3 print:p-2 shadow-sm single-page-sheet flex flex-col justify-between box-border ${
+        className={`relative overflow-hidden bg-white text-black font-serif text-[11px] leading-normal select-text print:text-[10.5px] mx-auto border-4 border-double border-black rounded-lg p-2.5 sm:p-3 print:p-2 shadow-sm single-page-sheet flex flex-col justify-between box-border ${
           paperSize === 'Legal'
             ? 'w-[205.9mm] h-[335.6mm] max-h-[335.6mm]'
             : 'w-[200mm] h-[277mm] max-h-[277mm]'
@@ -251,6 +279,21 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
           fontFamily: docLang === 'kn' ? "'Noto Sans Kannada', 'Segoe UI', Tahoma, sans-serif" : "'Times New Roman', Times, serif",
         }}
       >
+        {/* Centered Large Semi-Transparent Karnataka Government Watermark Logo */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none select-none absolute inset-0 flex items-center justify-center z-0"
+        >
+          <img
+            src={docLang === 'kn' ? '/assets/karnataka_logo_kn.png' : '/assets/karnataka_logo_en.png'}
+            alt=""
+            className={`object-contain ${
+              paperSize === 'Legal' ? 'w-[144mm] h-[144mm]' : 'w-[132mm] h-[132mm]'
+            }`}
+            style={{ opacity: 0.16 }}
+          />
+        </div>
+
         {/* =========================================================================
             PAGE HEADING
             Line 1: "ಶಾಲಾ ಶಿಕ್ಷಣ ಇಲಾಖೆ" / "School Education department"
@@ -258,7 +301,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
             Line 3: School Name along with Taluk & District in ONE SINGLE LINE
             DISE Code & TC Serial Number
             ========================================================================= */}
-        <div className="text-center space-y-0.5 pb-1.5 border-b-2 border-black shrink-0">
+        <div className="relative z-10 text-center space-y-0.5 pb-1.5 border-b-2 border-black shrink-0">
           {/* Line 1: Department Name */}
           <div className="text-xs sm:text-sm font-bold uppercase tracking-wider text-slate-900 leading-normal">
             {labels.govDepartment}
@@ -353,7 +396,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
             MAIN BOX: EXACT 14 ROWS DISTRIBUTED %-WISE TO FILL COMPLETE HEIGHT
             NO OVERLAPPING ON BORDERS • FILLS ENTIRE SPACE ON BOTH A4 AND LEGAL
             ========================================================================= */}
-        <div className="flex-1 w-full flex flex-col justify-between my-1">
+        <div className="relative z-10 flex-1 w-full flex flex-col justify-between my-1">
           <table
             style={{
               height: paperSize === 'Legal' ? '265mm' : '208mm',
@@ -457,18 +500,33 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                   </div>
                 </td>
                 <td colSpan={2} className="py-1 px-2 align-middle">
-                  <div className="flex items-center gap-2">
-                    <span className="font-bold shrink-0">{labels.item6}</span>
-                    {edit ? (
-                      <input
-                        type="text"
-                        value={tcData.field6_satsNo}
-                        onChange={(e) => handleFieldChange('field6_satsNo', e.target.value)}
-                        className="w-full min-w-0 font-mono font-bold border-b border-blue-500 bg-blue-50/50 px-1 py-0.5 text-xs outline-none"
-                      />
-                    ) : (
-                      <span className="font-mono font-bold text-xs">{tcData.field6_satsNo || '—'}</span>
-                    )}
+                  <div className="space-y-0.5">
+                    <div className="flex items-center gap-2">
+                      <span className="font-bold shrink-0">{labels.item6}</span>
+                      {edit ? (
+                        <input
+                          type="text"
+                          value={tcData.field6_satsNo}
+                          onChange={(e) => handleFieldChange('field6_satsNo', e.target.value)}
+                          className="w-full min-w-0 font-mono font-bold border-b border-blue-500 bg-blue-50/50 px-1 py-0.5 text-xs outline-none"
+                        />
+                      ) : (
+                        <span className="font-mono font-bold text-xs">{tcData.field6_satsNo || '—'}</span>
+                      )}
+                    </div>
+                    <div className="flex items-center pl-4 text-[10.5px] gap-2">
+                      <span className="font-bold shrink-0 whitespace-nowrap">{labels.item6_sub}</span>
+                      {edit ? (
+                        <input
+                          type="text"
+                          value={tcData.field6_penNo ?? ''}
+                          onChange={(e) => handleFieldChange('field6_penNo', e.target.value)}
+                          className="w-full min-w-0 font-mono font-bold border-b border-blue-500 bg-blue-50/50 px-1 py-0.5 text-[11px] outline-none"
+                        />
+                      ) : (
+                        <span className="font-mono font-bold text-[11px]">{tcData.field6_penNo || '—'}</span>
+                      )}
+                    </div>
                   </div>
                 </td>
               </tr>
@@ -956,7 +1014,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
         {/* =========================================================================
             FOOTER SECTION: Signature block + Statutory Note + Angadi Credit
             ========================================================================= */}
-        <div className="pt-1.5 border-t-2 border-black space-y-2 shrink-0">
+        <div className="relative z-10 pt-1.5 border-t-2 border-black space-y-2 shrink-0">
           {/* Signatures & Place/Date Row */}
           <div className="grid grid-cols-2 items-end px-1">
             {/* Left: Place & Date */}
@@ -1052,6 +1110,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                     handleLanguageChange('kn');
                     setShowLanguageDialog(false);
                     setIsEditMode(true);
+                    speakTcEditConfirmPrompt('kn', currentStudent?.studentName);
                   }}
                   className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer flex flex-col justify-between group ${
                     docLang === 'kn'
@@ -1084,6 +1143,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                     handleLanguageChange('en');
                     setShowLanguageDialog(false);
                     setIsEditMode(true);
+                    speakTcEditConfirmPrompt('en', currentStudent?.studentName);
                   }}
                   className={`p-4 rounded-2xl border-2 text-left transition cursor-pointer flex flex-col justify-between group ${
                     docLang === 'en'
@@ -1123,6 +1183,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                   onClick={() => {
                     setShowLanguageDialog(false);
                     setIsEditMode(true);
+                    speakTcEditConfirmPrompt(docLang, currentStudent?.studentName);
                   }}
                   className="px-6 py-2.5 bg-purple-600 hover:bg-purple-700 text-white font-black text-xs rounded-xl shadow-md transition"
                 >
@@ -1403,13 +1464,26 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                     : 'Editing Mode: Review or edit any details as needed, then click "Confirm & Print" to view the clean printable certificate.'}
                 </span>
               </div>
-              <button
-                type="button"
-                onClick={handleConfirmAndOpenPrint}
-                className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow-xs transition"
-              >
-                {docLang === 'kn' ? 'ದೃಢೀಕರಿಸಿ (Confirm) →' : 'Confirm & Proceed →'}
-              </button>
+              <div className="flex items-center gap-2">
+                {tcVoiceSupported && (
+                  <button
+                    type="button"
+                    onClick={() => speakTcEditConfirmPrompt(docLang, currentStudent?.studentName)}
+                    className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-xs font-black flex items-center gap-1 shadow-xs transition cursor-pointer"
+                    title="ಧ್ವನಿ ಸೂಚನೆ ಮತ್ತೆ ಕೇಳಿ / Replay Voice Reminder"
+                  >
+                    <Volume2 className="w-3.5 h-3.5 text-amber-300" />
+                    <span>{docLang === 'kn' ? 'ಧ್ವನಿ ಸೂಚನೆ' : 'Voice Guide'}</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={handleConfirmAndOpenPrint}
+                  className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow-xs transition"
+                >
+                  {docLang === 'kn' ? 'ದೃಢೀಕರಿಸಿ (Confirm) →' : 'Confirm & Proceed →'}
+                </button>
+              </div>
             </div>
           )}
 

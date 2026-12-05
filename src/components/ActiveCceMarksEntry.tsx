@@ -45,7 +45,18 @@ import {
   AlertTriangle,
   Layers,
   BookOpen,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
+import {
+  MarksExamKey,
+  EXAM_META_MAP,
+  detectExamFromElement,
+  isSpeechSynthesisSupported,
+  speakMarksContext,
+  stopMarksSpeech,
+} from '../utils/marksVoiceHelper';
+import { MarksEntryFloatingBubble } from './MarksEntryFloatingBubble';
 
 import { CcePage1Entry } from './primary_cce/CcePage1Entry';
 import { CcePage2Register } from './primary_cce/CcePage2Register';
@@ -65,6 +76,7 @@ import {
   MarathiUrduSubjectCode,
   computeMarathiUrduStudentCce,
   ComputedMarathiUrduStudent,
+  getMarathiUrduSubjects,
 } from '../utils/marathiUrduCceHelper';
 import {
   printMarathiUrduCcePage2Register,
@@ -201,6 +213,118 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
   const [isSaving, setIsSaving] = useState(false);
   const [saveSuccessMsg, setSaveSuccessMsg] = useState<string | null>(null);
   const reportRef = useRef<HTMLDivElement | null>(null);
+
+  // Voice announcement & active exam state for Marks Entry (Page 1)
+  const voiceSupported = useMemo(() => isSpeechSynthesisSupported(), []);
+  const [voiceEnabled, setVoiceEnabled] = useState<boolean>(() => {
+    try {
+      const saved = localStorage.getItem('srms_marks_voice_enabled');
+      return saved === null ? true : saved === 'true';
+    } catch {
+      return true;
+    }
+  });
+  const [activeExam, setActiveExam] = useState<MarksExamKey>(null);
+  const lastExamFocusSigRef = useRef<string>('');
+  const voiceEnabledRef = useRef<boolean>(voiceEnabled);
+  voiceEnabledRef.current = voiceEnabled;
+
+  // Resolve current subject names (Kannada & English) across Primary, Marathi/Urdu & Higher Primary
+  const currentSubjectInfo = useMemo(() => {
+    if (isHp) {
+      const hpList = getHpSubjectsForMedium(schoolMedium);
+      const found = hpList.find((s) => s.code === (selectedSubject as any)) || hpList[0];
+      return {
+        code: found.code,
+        nameKn: found.nameKn,
+        nameEn: found.nameEn,
+      };
+    }
+    if (schoolMedium === 'Marathi' || schoolMedium === 'Urdu') {
+      const muList = getMarathiUrduSubjects(schoolMedium === 'Urdu' ? 'Urdu' : 'Marathi');
+      const found = muList.find((s) => s.code === (selectedSubject as any)) || muList[0];
+      return {
+        code: found.code,
+        nameKn: found.nameEn,
+        nameEn: found.nameEn,
+      };
+    }
+    const found = PRIMARY_SUBJECTS.find((s) => s.code === selectedSubject) || PRIMARY_SUBJECTS[0];
+    return {
+      code: found.code,
+      nameKn: found.nameKn,
+      nameEn: found.nameEn,
+    };
+  }, [isHp, schoolMedium, selectedSubject]);
+
+  // Announce class + subject when opening Page 1 or changing class/subject
+  useEffect(() => {
+    if (activeTab !== 'page1') {
+      stopMarksSpeech();
+      return;
+    }
+    setActiveExam(null);
+    lastExamFocusSigRef.current = `${selectedClass}|${currentSubjectInfo.code}|open`;
+    speakMarksContext({
+      classStandard: selectedClass,
+      subjectCode: currentSubjectInfo.code,
+      subjectNameKn: currentSubjectInfo.nameKn,
+      subjectNameEn: currentSubjectInfo.nameEn,
+      exam: null,
+      schoolMedium,
+      enabled: voiceEnabledRef.current,
+    });
+  }, [activeTab, selectedClass, currentSubjectInfo.code, currentSubjectInfo.nameKn, currentSubjectInfo.nameEn, schoolMedium]);
+
+  // Stop any speech cleanly on unmount
+  useEffect(() => {
+    return () => stopMarksSpeech();
+  }, []);
+
+  const handleToggleVoice = () => {
+    const next = !voiceEnabled;
+    setVoiceEnabled(next);
+    try {
+      localStorage.setItem('srms_marks_voice_enabled', String(next));
+    } catch {
+      // ignore storage errors
+    }
+    if (!next) {
+      stopMarksSpeech();
+    } else if (activeTab === 'page1') {
+      speakMarksContext({
+        classStandard: selectedClass,
+        subjectCode: currentSubjectInfo.code,
+        subjectNameKn: currentSubjectInfo.nameKn,
+        subjectNameEn: currentSubjectInfo.nameEn,
+        exam: activeExam,
+        schoolMedium,
+        enabled: true,
+        force: true,
+      });
+    }
+  };
+
+  // Detect focused exam cell in Page 1 and announce Class + Subject + Exam via voice
+  const handleMarksFocusCapture = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (activeTab !== 'page1') return;
+    const detected = detectExamFromElement(e.target);
+    if (!detected) return;
+    setActiveExam(detected);
+    const sig = `${selectedClass}|${currentSubjectInfo.code}|${detected}`;
+    if (sig !== lastExamFocusSigRef.current) {
+      lastExamFocusSigRef.current = sig;
+      speakMarksContext({
+        classStandard: selectedClass,
+        subjectCode: currentSubjectInfo.code,
+        subjectNameKn: currentSubjectInfo.nameKn,
+        subjectNameEn: currentSubjectInfo.nameEn,
+        exam: detected,
+        schoolMedium,
+        enabled: voiceEnabled,
+      });
+    }
+  };
 
   // Load marks from store or generate initial realistic defaults
   useEffect(() => {
@@ -343,6 +467,24 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
     const st = students.find((s) => s.id === studentId);
     if (!st) return;
 
+    if (['fa1', 'fa2', 'sa1', 'fa3', 'fa4', 'sa2'].includes(field)) {
+      const examKey = field as Exclude<MarksExamKey, null>;
+      setActiveExam(examKey);
+      const sig = `${selectedClass}|${currentSubjectInfo.code}|${examKey}`;
+      if (sig !== lastExamFocusSigRef.current) {
+        lastExamFocusSigRef.current = sig;
+        speakMarksContext({
+          classStandard: selectedClass,
+          subjectCode: currentSubjectInfo.code,
+          subjectNameKn: currentSubjectInfo.nameKn,
+          subjectNameEn: currentSubjectInfo.nameEn,
+          exam: examKey,
+          schoolMedium,
+          enabled: voiceEnabled,
+        });
+      }
+    }
+
     const existing = marksMap[studentId] || generateDefaultPrimaryMarks(st);
     const currentSubjects = existing.subjects || {};
     const effectiveCode = (currentSubjects[subCode] ? subCode : subCode === 'MATHS' && currentSubjects['MATH'] ? 'MATH' : subCode) as PrimarySubjectCode;
@@ -410,6 +552,21 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
   ) => {
     const st = students.find((s) => s.id === studentId);
     if (!st) return;
+
+    setActiveExam(exam);
+    const sig = `${selectedClass}|${currentSubjectInfo.code}|${exam}`;
+    if (sig !== lastExamFocusSigRef.current) {
+      lastExamFocusSigRef.current = sig;
+      speakMarksContext({
+        classStandard: selectedClass,
+        subjectCode: currentSubjectInfo.code,
+        subjectNameKn: currentSubjectInfo.nameKn,
+        subjectNameEn: currentSubjectInfo.nameEn,
+        exam,
+        schoolMedium,
+        enabled: voiceEnabled,
+      });
+    }
 
     const isSa = exam === 'sa1' || exam === 'sa2';
     const maxPct = isHp ? (isSa ? 30 : 10) : (isSa ? 20 : 15);
@@ -1274,6 +1431,31 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
             </button>
           </div>
 
+          {activeTab === 'page1' && voiceSupported && (
+            <button
+              type="button"
+              onClick={handleToggleVoice}
+              className={`px-3 py-2 rounded-xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer shadow-sm border ${
+                voiceEnabled
+                  ? 'bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-500'
+                  : 'bg-slate-200 hover:bg-slate-300 text-slate-700 border-slate-300'
+              }`}
+              title={
+                voiceEnabled
+                  ? 'ಧ್ವನಿ ಮಾರ್ಗದರ್ಶನ ಚಾಲನೆಯಲ್ಲಿದೆ — ಆಫ್ ಮಾಡಲು ಕ್ಲಿಕ್ ಮಾಡಿ (Voice Guide ON)'
+                  : 'ಧ್ವನಿ ಮಾರ್ಗದರ್ಶನ ಆಫ್ ಆಗಿದೆ — ಆನ್ ಮಾಡಲು ಕ್ಲಿಕ್ ಮಾಡಿ (Voice Guide OFF)'
+              }
+            >
+              {voiceEnabled ? <Volume2 className="w-3.5 h-3.5 text-amber-300" /> : <VolumeX className="w-3.5 h-3.5" />}
+              <span>{voiceEnabled ? 'ಧ್ವನಿ: ಆನ್' : 'ಧ್ವನಿ: ಆಫ್'}</span>
+              {voiceEnabled && activeExam && (
+                <span className="px-1.5 py-0.5 rounded bg-indigo-900/70 text-amber-200 font-mono text-[10px]">
+                  {EXAM_META_MAP[activeExam].labelEn}
+                </span>
+              )}
+            </button>
+          )}
+
           {activeTab === 'page1' && (
             <button
               type="button"
@@ -1341,7 +1523,7 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
           4. TAB VIEW CONTENT
           ======================================================== */}
       {isHp ? (
-        <div ref={reportRef}>
+        <div ref={reportRef} onFocusCapture={handleMarksFocusCapture}>
           {activeTab === 'page1' && (
             <HpCcePage1Entry
               students={students}
@@ -1452,7 +1634,7 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
       ) : (
         <>
           {activeTab === 'page1' && (
-            <div ref={reportRef}>
+            <div ref={reportRef} onFocusCapture={handleMarksFocusCapture}>
               {isMarathiOrUrdu ? (
                 <MarathiUrduCcePage1Entry
                   computedList={currentClassMarathiUrduList}
@@ -1599,6 +1781,18 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
           )}
         </>
       )}
+
+      {/* Large Translucent Bouncing Bubble (6s on open/change + Idle Screensaver, touch to dismiss) */}
+      <MarksEntryFloatingBubble
+        classStandard={selectedClass}
+        subjectNameKn={currentSubjectInfo.nameKn}
+        subjectNameEn={currentSubjectInfo.nameEn}
+        activeExam={activeExam}
+        triggerKey={`${activeWing}-${selectedClass}-${currentSubjectInfo.code}-${activeTab}`}
+        enabled={activeTab === 'page1'}
+        displayDurationMs={6000}
+        idleTimeoutMs={25000}
+      />
 
       {/* Footer credits */}
       <div className="text-center py-4 text-xs font-bold text-slate-600 border-t border-slate-200">

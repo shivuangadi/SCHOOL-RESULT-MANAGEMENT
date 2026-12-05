@@ -273,10 +273,105 @@ export const resolvePhotoUrl = async (
 };
 
 /**
+ * Converts a photo Blob into a compact, persistent JPEG data URL (<= 65 KB)
+ * safe for storing directly in Firestore student documents so photos sync across
+ * all devices, work 100% offline/online, never expire like blob: URLs, and never hit CORS issues.
+ */
+export const blobToCompactDataUrl = async (
+  blob: Blob,
+  maxWidth = 300,
+  maxHeight = 400,
+  maxBytes = 65 * 1024
+): Promise<string> => {
+  try {
+    const rawDataUrl = await new Promise<string>((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onloadend = () =>
+        typeof reader.result === 'string'
+          ? resolve(reader.result)
+          : reject(new Error('Failed to read photo blob'));
+      reader.onerror = () => reject(reader.error || new Error('FileReader error'));
+      reader.readAsDataURL(blob);
+    });
+
+    if (typeof document === 'undefined') {
+      return rawDataUrl;
+    }
+
+    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+      const el = new Image();
+      el.onload = () => resolve(el);
+      el.onerror = () => reject(new Error('Failed to decode photo blob'));
+      el.src = rawDataUrl;
+    });
+
+    let targetW = img.naturalWidth || maxWidth;
+    let targetH = img.naturalHeight || maxHeight;
+    const ratio = Math.min(maxWidth / targetW, maxHeight / targetH, 1);
+    targetW = Math.max(120, Math.round(targetW * ratio));
+    targetH = Math.max(160, Math.round(targetH * ratio));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = targetW;
+    canvas.height = targetH;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return rawDataUrl;
+
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, targetW, targetH);
+    ctx.drawImage(img, 0, 0, targetW, targetH);
+
+    let quality = 0.82;
+    let out = canvas.toDataURL('image/jpeg', quality);
+    // Base64 length is ~4/3 of binary bytes; keep well under maxBytes
+    const maxChars = Math.floor((maxBytes * 4) / 3);
+    while (out.length > maxChars && quality > 0.35) {
+      quality -= 0.1;
+      out = canvas.toDataURL('image/jpeg', Math.max(0.3, quality));
+    }
+
+    if (out.length > maxChars) {
+      const smallCanvas = document.createElement('canvas');
+      smallCanvas.width = 210;
+      smallCanvas.height = 280;
+      const sCtx = smallCanvas.getContext('2d');
+      if (sCtx) {
+        sCtx.fillStyle = '#ffffff';
+        sCtx.fillRect(0, 0, 210, 280);
+        sCtx.drawImage(canvas, 0, 0, 210, 280);
+        out = smallCanvas.toDataURL('image/jpeg', 0.65);
+      }
+    }
+
+    return out;
+  } catch (err) {
+    console.warn('blobToCompactDataUrl fallback:', err);
+    return new Promise<string>((resolve) => {
+      const reader = new FileReader();
+      reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+      reader.onerror = () => resolve('');
+      reader.readAsDataURL(blob);
+    });
+  }
+};
+
+/**
+ * Reads a stored photo from local IndexedDB and converts it to a persistent compact data URL.
+ */
+export const getPhotoDataUrlFromLocalDb = async (photoPath?: string): Promise<string | null> => {
+  if (!photoPath) return null;
+  const blob = await getPhotoFromLocalDb(photoPath);
+  if (!blob) return null;
+  const dataUrl = await blobToCompactDataUrl(blob);
+  return dataUrl || null;
+};
+
+/**
  * Uploads processed student photo to Firebase Storage under the isolated school path:
  * schools/{schoolId}/students/{studentId}/photo.jpg
- * If Firebase Storage is uninitialized, blocked, or times out, safely falls back
- * to browser IndexedDB persistent storage so student saving NEVER fails.
+ * Always saves to IndexedDB and generates a compact persistent JPEG data URL (<= 65 KB)
+ * so if Firebase Storage is uninitialized, blocked, or offline, the photo is STILL saved
+ * permanently in Firestore & syncs across all devices, Student Database, and Certificates!
  */
 export const uploadStudentPhoto = async (
   schoolId: string,
@@ -287,8 +382,12 @@ export const uploadStudentPhoto = async (
   const safeStudentId = (studentId || `std_${Date.now()}`).replace(/[^a-zA-Z0-9_-]/g, '_');
   const photoPath = `schools/${safeSchoolId}/students/${safeStudentId}/photo.jpg`;
 
-  // 1. Always save into persistent IndexedDB first for instant access
-  const localUrl = await savePhotoToLocalDb(photoPath, blob);
+  // 1. Always save full blob into persistent IndexedDB AND create compact Firestore-safe data URL
+  await savePhotoToLocalDb(photoPath, blob);
+  const compactDataUrl = await blobToCompactDataUrl(blob);
+  if (compactDataUrl) {
+    photoUrlCache.set(photoPath, compactDataUrl);
+  }
 
   // 2. Attempt upload to Firebase Storage with a strict 3.5s timeout
   try {
@@ -321,11 +420,11 @@ export const uploadStudentPhoto = async (
     return result;
   } catch (err: any) {
     console.warn(
-      `Firebase Storage notice for "${photoPath}": ${err?.message || 'Storage unavailable'}. Photo preserved securely in local database.`
+      `Firebase Storage notice for "${photoPath}": ${err?.message || 'Storage unavailable'}. Photo stored persistently via Firestore compact image & IndexedDB.`
     );
-    // Return the local persistent blob URL and path so student saving proceeds smoothly
+    // Return persistent compact JPEG data URL (syncs to Firestore & works across all devices/reloads!)
     return {
-      photoUrl: localUrl,
+      photoUrl: compactDataUrl,
       photoPath,
       isLocalFallback: true,
     };

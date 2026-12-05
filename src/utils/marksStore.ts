@@ -312,6 +312,8 @@ export interface CalculatedStudentResult {
     subjectName: string;
     kannadaName: string;
     maxMarks: number;
+    faMax: number;
+    saMax: number;
     fa1: number | null;
     fa2: number | null;
     sa1: number | null;
@@ -329,12 +331,86 @@ export interface CalculatedStudentResult {
   isEntered: boolean;
 }
 
+const isValidNum = (val: any): boolean =>
+  val !== undefined && val !== null && val !== '' && !isNaN(Number(val));
+
+/**
+ * Converts a single exam mark strictly into its official Karnataka CCE weightage:
+ * - Class 1-5: FA (out of 20 -> 15%), SA (out of 50 -> 20%), floored integer
+ * - Class 6-8: FA (out of 20 -> 10%), SA (out of 50 -> 30%), floored integer
+ * - Class 9-10: FL -> FA 12.5% / SA 37.5%; other subjects -> FA 10% / SA 30%
+ */
+const convertExamMarkToWeightage = (
+  exam: 'fa1' | 'fa2' | 'sa1' | 'fa3' | 'fa4' | 'sa2',
+  rawVal: any,
+  pctVal: any,
+  classNum: number,
+  subjectCode: string
+): number | null => {
+  const isPrimary = classNum <= 5;
+  const isHighSchoolFL = (classNum === 9 || classNum === 10) && subjectCode === 'FL';
+  const isSa = exam === 'sa1' || exam === 'sa2';
+
+  const prescribedMax = isPrimary
+    ? isSa
+      ? 20
+      : 15
+    : isHighSchoolFL
+    ? isSa
+      ? 37.5
+      : 12.5
+    : isSa
+    ? 30
+    : 10;
+
+  const rawMax = isSa ? 50 : 20;
+  const hasRaw = isValidNum(rawVal);
+  const hasPct = isValidNum(pctVal);
+
+  // If pctVal is present (and not a stale 0 when rawVal > 1), use/normalize pctVal
+  if (hasPct && !(Number(pctVal) === 0 && hasRaw && Number(rawVal) > 1)) {
+    const p = Number(pctVal);
+    if (p < 0) return 0;
+
+    if (isHighSchoolFL) {
+      if (p > prescribedMax && p <= rawMax) {
+        return Math.min(prescribedMax, Number(((p * prescribedMax) / rawMax).toFixed(1)));
+      }
+      return Math.min(prescribedMax, Number(p.toFixed(1)));
+    }
+
+    const pf = Math.floor(p);
+    // Guard: if raw mark out of 20 or 50 was inadvertently stored inside *_pct, convert it
+    if (!isSa && pf > prescribedMax && pf <= 20) {
+      return Math.min(prescribedMax, Math.floor((pf * prescribedMax) / 20));
+    }
+    if (isSa && pf > prescribedMax && pf <= 50) {
+      return Math.min(prescribedMax, Math.floor((pf * prescribedMax) / 50));
+    }
+    return Math.min(prescribedMax, pf);
+  }
+
+  // Otherwise convert from raw mark (out of 20 for FA, out of 50 for SA)
+  if (hasRaw) {
+    const r = Number(rawVal);
+    if (r < 0) return 0;
+    const clampedRaw = Math.min(rawMax, Math.max(0, r));
+    if (isHighSchoolFL) {
+      return Math.min(prescribedMax, Number(((clampedRaw * prescribedMax) / rawMax).toFixed(1)));
+    }
+    return Math.min(prescribedMax, Math.floor((Math.floor(clampedRaw) * prescribedMax) / rawMax));
+  }
+
+  return null;
+};
+
 export const getStudentCalculatedResult = (
   student: Student,
   medium: SchoolMedium,
   marksMap: Record<string, StudentExamMarks>,
   rollNo: number = 1
 ): CalculatedStudentResult => {
+  void rollNo;
   const classNum = Number(student.classStandard) || 5;
   const configs = getSubjectsForMediumAndClass(medium, classNum);
   const maxTotal = getMaxMarksForMediumAndClass(medium, classNum);
@@ -345,86 +421,69 @@ export const getStudentCalculatedResult = (
     entry.subjects &&
     Object.values(entry.subjects).some(
       (s) =>
-        s.fa1 !== null ||
-        s.fa2 !== null ||
-        s.sa1 !== null ||
-        s.fa3 !== null ||
-        s.fa4 !== null ||
-        s.sa2 !== null
+        isValidNum(s.fa1) ||
+        isValidNum(s.fa1_pct) ||
+        isValidNum(s.fa2) ||
+        isValidNum(s.fa2_pct) ||
+        isValidNum(s.sa1) ||
+        isValidNum(s.sa1_pct) ||
+        isValidNum(s.fa3) ||
+        isValidNum(s.fa3_pct) ||
+        isValidNum(s.fa4) ||
+        isValidNum(s.fa4_pct) ||
+        isValidNum(s.sa2) ||
+        isValidNum(s.sa2_pct) ||
+        isValidNum(s.total)
     );
 
   const isMarksAllowed = student.cwsnStatus === 'MARKS_ALLOWED' || student.cwsnStatus === 'YES_MARKS';
   const isCwsn = isCwsnStudent(student.cwsnStatus) || (entry as any)?.isCwsnExempt;
   const isExempted = isMarksAllowed ? false : (isCwsnExempted(student.cwsnStatus) || (entry as any)?.isCwsnExempt);
 
+  const isPrimary = classNum <= 5;
+
   const subjects = configs.map((cfg) => {
     const sEntry =
       entry?.subjects?.[cfg.code] ||
-      (cfg.code === 'MATH' ? entry?.subjects?.['MATHS'] : cfg.code === 'MATHS' ? entry?.subjects?.['MATH'] : undefined);
+      (cfg.code === 'MATH'
+        ? entry?.subjects?.['MATHS']
+        : cfg.code === 'MATHS'
+        ? entry?.subjects?.['MATH']
+        : cfg.code === 'SCI'
+        ? entry?.subjects?.['SCIENCE']
+        : cfg.code === 'SOC'
+        ? entry?.subjects?.['SOCIAL SCIENCE']
+        : undefined);
 
-    const isPrimary = classNum <= 5;
-    let fa1: number | null = null;
-    let fa2: number | null = null;
-    let sa1: number | null = null;
-    let fa3: number | null = null;
-    let fa4: number | null = null;
-    let sa2: number | null = null;
+    const isHighSchoolFL = (classNum === 9 || classNum === 10) && cfg.code === 'FL';
+    const faMax = isPrimary ? 15 : isHighSchoolFL ? 12.5 : 10;
+    const saMax = isPrimary ? 20 : isHighSchoolFL ? 37.5 : 30;
 
-    if (isPrimary) {
-      if (sEntry?.fa1_pct !== undefined && sEntry?.fa1_pct !== null && (sEntry?.fa1_pct as any) !== '' && Number(sEntry.fa1_pct) > 0) {
-        fa1 = Math.min(15, Math.max(0, Math.floor(Number(sEntry.fa1_pct))));
-      } else if (sEntry?.fa1 !== undefined && sEntry?.fa1 !== null && (sEntry?.fa1 as any) !== '' && Number(sEntry.fa1) > 0) {
-        fa1 = Math.min(15, Math.max(0, Math.floor((Number(sEntry.fa1) * 15) / 20)));
-      }
+    const fa1 = convertExamMarkToWeightage('fa1', sEntry?.fa1, sEntry?.fa1_pct, classNum, cfg.code);
+    const fa2 = convertExamMarkToWeightage('fa2', sEntry?.fa2, sEntry?.fa2_pct, classNum, cfg.code);
+    const sa1 = convertExamMarkToWeightage('sa1', sEntry?.sa1, sEntry?.sa1_pct, classNum, cfg.code);
+    const fa3 = convertExamMarkToWeightage('fa3', sEntry?.fa3, sEntry?.fa3_pct, classNum, cfg.code);
+    const fa4 = convertExamMarkToWeightage('fa4', sEntry?.fa4, sEntry?.fa4_pct, classNum, cfg.code);
+    const sa2 = convertExamMarkToWeightage('sa2', sEntry?.sa2, sEntry?.sa2_pct, classNum, cfg.code);
 
-      if (sEntry?.fa2_pct !== undefined && sEntry?.fa2_pct !== null && (sEntry?.fa2_pct as any) !== '' && Number(sEntry.fa2_pct) > 0) {
-        fa2 = Math.min(15, Math.max(0, Math.floor(Number(sEntry.fa2_pct))));
-      } else if (sEntry?.fa2 !== undefined && sEntry?.fa2 !== null && (sEntry?.fa2 as any) !== '' && Number(sEntry.fa2) > 0) {
-        fa2 = Math.min(15, Math.max(0, Math.floor((Number(sEntry.fa2) * 15) / 20)));
-      }
-
-      if (sEntry?.sa1_pct !== undefined && sEntry?.sa1_pct !== null && (sEntry?.sa1_pct as any) !== '' && Number(sEntry.sa1_pct) > 0) {
-        sa1 = Math.min(20, Math.max(0, Math.floor(Number(sEntry.sa1_pct))));
-      } else if (sEntry?.sa1 !== undefined && sEntry?.sa1 !== null && (sEntry?.sa1 as any) !== '' && Number(sEntry.sa1) > 0) {
-        sa1 = Math.min(20, Math.max(0, Math.floor((Number(sEntry.sa1) * 20) / 50)));
-      }
-
-      if (sEntry?.fa3_pct !== undefined && sEntry?.fa3_pct !== null && (sEntry?.fa3_pct as any) !== '' && Number(sEntry.fa3_pct) > 0) {
-        fa3 = Math.min(15, Math.max(0, Math.floor(Number(sEntry.fa3_pct))));
-      } else if (sEntry?.fa3 !== undefined && sEntry?.fa3 !== null && (sEntry?.fa3 as any) !== '' && Number(sEntry.fa3) > 0) {
-        fa3 = Math.min(15, Math.max(0, Math.floor((Number(sEntry.fa3) * 15) / 20)));
-      }
-
-      if (sEntry?.fa4_pct !== undefined && sEntry?.fa4_pct !== null && (sEntry?.fa4_pct as any) !== '' && Number(sEntry.fa4_pct) > 0) {
-        fa4 = Math.min(15, Math.max(0, Math.floor(Number(sEntry.fa4_pct))));
-      } else if (sEntry?.fa4 !== undefined && sEntry?.fa4 !== null && (sEntry?.fa4 as any) !== '' && Number(sEntry.fa4) > 0) {
-        fa4 = Math.min(15, Math.max(0, Math.floor((Number(sEntry.fa4) * 15) / 20)));
-      }
-
-      if (sEntry?.sa2_pct !== undefined && sEntry?.sa2_pct !== null && (sEntry?.sa2_pct as any) !== '' && Number(sEntry.sa2_pct) > 0) {
-        sa2 = Math.min(20, Math.max(0, Math.floor(Number(sEntry.sa2_pct))));
-      } else if (sEntry?.sa2 !== undefined && sEntry?.sa2 !== null && (sEntry?.sa2 as any) !== '' && Number(sEntry.sa2) > 0) {
-        sa2 = Math.min(20, Math.max(0, Math.floor((Number(sEntry.sa2) * 20) / 50)));
-      }
-    } else {
-      fa1 = sEntry?.fa1 !== undefined && sEntry?.fa1 !== null && (sEntry?.fa1 as any) !== '' ? Number(sEntry.fa1) : null;
-      fa2 = sEntry?.fa2 !== undefined && sEntry?.fa2 !== null && (sEntry?.fa2 as any) !== '' ? Number(sEntry.fa2) : null;
-      sa1 = sEntry?.sa1 !== undefined && sEntry?.sa1 !== null && (sEntry?.sa1 as any) !== '' ? Number(sEntry.sa1) : null;
-      fa3 = sEntry?.fa3 !== undefined && sEntry?.fa3 !== null && (sEntry?.fa3 as any) !== '' ? Number(sEntry.fa3) : null;
-      fa4 = sEntry?.fa4 !== undefined && sEntry?.fa4 !== null && (sEntry?.fa4 as any) !== '' ? Number(sEntry.fa4) : null;
-      sa2 = sEntry?.sa2 !== undefined && sEntry?.sa2 !== null && (sEntry?.sa2 as any) !== '' ? Number(sEntry.sa2) : null;
-    }
-
-    const total = Number(
-      ((fa1 || 0) + (fa2 || 0) + (sa1 || 0) + (fa3 || 0) + (fa4 || 0) + (sa2 || 0)).toFixed(1)
-    );
-    const hasAnyMarks =
+    const hasAnyExamMarks =
       fa1 !== null ||
       fa2 !== null ||
       sa1 !== null ||
       fa3 !== null ||
       fa4 !== null ||
       sa2 !== null;
+
+    const hasDirectTotal = isValidNum(sEntry?.total);
+    const hasAnyMarks = hasAnyExamMarks || hasDirectTotal;
+
+    const rawSum = hasAnyExamMarks
+      ? (fa1 || 0) + (fa2 || 0) + (sa1 || 0) + (fa3 || 0) + (fa4 || 0) + (sa2 || 0)
+      : hasDirectTotal
+      ? Math.max(0, Number(sEntry!.total))
+      : 0;
+
+    const total = Number(Math.min(cfg.maxMarks, rawSum).toFixed(1));
 
     const grade = isExempted ? 'Exempt' : hasAnyMarks ? calculateSubjectGrade(total, cfg.maxMarks) : '-';
 
@@ -433,6 +492,8 @@ export const getStudentCalculatedResult = (
       subjectName: cfg.subjectName,
       kannadaName: cfg.kannadaName,
       maxMarks: cfg.maxMarks,
+      faMax,
+      saMax,
       fa1,
       fa2,
       sa1,

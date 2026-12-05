@@ -24,6 +24,8 @@ import { AngadiPhoto } from './components/AngadiPhoto';
 import { SchoolRecord } from './types';
 import { PassKeyExpiryReminderModal } from './components/PassKeyExpiryReminderModal';
 import { OfflineNotificationBanner } from './components/OfflineNotificationBanner';
+import { AppSplashWelcome } from './components/AppSplashWelcome';
+import { AppAiAssistant } from './components/AppAiAssistant';
 
 const DEMO_SCHOOL_DATA: SchoolRecord = {
   schoolId: 'DEMO_29010100101',
@@ -408,13 +410,36 @@ const MainAppContent: React.FC = () => {
           })
         }
       />
+
+      {/* Built-in SRMS AI Help Assistant (Available across all screens) */}
+      <AppAiAssistant
+        appContext={{
+          activeSection: isLandingView
+            ? 'Login / Registration'
+            : isAdmin
+            ? `Admin Portal (${adminViewMode})`
+            : isDemoMode
+            ? `Demo Mode - ${activeNavTab}`
+            : activeNavTab,
+          schoolName: schoolRecord?.schoolName || (isDemoMode ? DEMO_SCHOOL_DATA.schoolName : undefined),
+          schoolMedium: schoolRecord?.schoolMedium || (isDemoMode ? DEMO_SCHOOL_DATA.schoolMedium : undefined),
+          academicYear:
+            (typeof window !== 'undefined' && localStorage.getItem('kseab_active_academic_year')) ||
+            schoolRecord?.academicYear ||
+            '2026-27',
+          lang,
+        }}
+      />
     </div>
   );
 };
 
 export default function App() {
+  const [showSplash, setShowSplash] = useState(true);
+
   return (
     <LanguageProvider>
+      {showSplash && <AppSplashWelcome onFinish={() => setShowSplash(false)} />}
       <AuthProvider>
         <MainAppContent />
       </AuthProvider>

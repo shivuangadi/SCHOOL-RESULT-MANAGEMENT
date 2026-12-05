@@ -18,6 +18,7 @@ export interface TcData {
   field4_gender: string;
   field5_aadhaarNo: string;
   field6_satsNo: string;
+  field6_penNo?: string;
   field7_nationality: string;
   field8_religion: string;
   field9_caste: string;
@@ -72,6 +73,7 @@ export interface TcLabels {
   item4: string;
   item5: string;
   item6: string;
+  item6_sub: string;
   item7: string;
   item8: string;
   item9: string;
@@ -123,6 +125,7 @@ export const TC_LABELS_KANNADA: TcLabels = {
   item4: '4. ಲಿಂಗ :',
   item5: '5. ವಿದ್ಯಾರ್ಥಿಯ ಆಧಾರ ಸಂಖ್ಯೆ :',
   item6: '6. ಎಸ್.ಟಿ.ಎಸ್. ಸಂಖ್ಯೆ :',
+  item6_sub: 'ಪೆನ್ ಸಂಖ್ಯೆ (PEN) :',
   item7: '7. ರಾಷ್ಟ್ರೀಯತೆ :',
   item8: '8. ಧರ್ಮ :',
   item9: '9. ಜಾತಿ :',
@@ -174,6 +177,7 @@ export const TC_LABELS_ENGLISH: TcLabels = {
   item4: '4. Gender :',
   item5: "5. Student's Aadhaar No. :",
   item6: '6. S.T.S. / SATS No. :',
+  item6_sub: 'PEN No. :',
   item7: '7. Nationality :',
   item8: '8. Religion :',
   item9: '9. Caste :',
@@ -388,6 +392,7 @@ export const buildDefaultTcData = (
     field4_gender: genderStr,
     field5_aadhaarNo: student.aadharNo || '-',
     field6_satsNo: student.satsNo || '-',
+    field6_penNo: student.penNo || '-',
     field7_nationality: isKn ? 'ಭಾರತೀಯ' : 'Indian',
     field8_religion: formatReligion(student.religion, lang),
     field9_caste: student.caste === 'CUSTOM' ? (student.customCaste || 'GENERAL') : (student.caste || 'GENERAL'),

@@ -93,6 +93,8 @@ import {
   uploadStudentPhoto,
   deleteStudentPhoto,
   validatePhotoFile,
+  blobToCompactDataUrl,
+  getPhotoDataUrlFromLocalDb,
   ProcessedPhotoResult,
 } from '../utils/studentPhotoHelper';
 
@@ -458,8 +460,18 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
     setCaste(st.caste || 'GENERAL');
     setCustomCaste(st.customCaste || '');
     setGender(st.gender || 'Boy');
-    setPhotoPreviewUrl(st.photoUrl || null);
-    setPhotoPath(st.photoPath || null);
+    const safeEditPhotoPath =
+      st.photoPath ||
+      (st.diseCode && st.id
+        ? `schools/${st.diseCode.replace(/[^a-zA-Z0-9_-]/g, '_')}/students/${st.id.replace(/[^a-zA-Z0-9_-]/g, '_')}/photo.jpg`
+        : null);
+    setPhotoPreviewUrl(st.photoUrl && !st.photoUrl.startsWith('blob:') ? st.photoUrl : null);
+    setPhotoPath(safeEditPhotoPath);
+    if ((!st.photoUrl || st.photoUrl.startsWith('blob:')) && safeEditPhotoPath) {
+      getPhotoDataUrlFromLocalDb(safeEditPhotoPath).then((resolved) => {
+        if (resolved) setPhotoPreviewUrl(resolved);
+      });
+    }
     setProcessedPhotoBlob(null);
     setPhotoSizeKb(null);
     setPhotoRemoved(false);
@@ -498,7 +510,7 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
     let finalPhotoUrl = photoPreviewUrl || undefined;
     let finalPhotoPath = photoPath || undefined;
 
-    // 1. Process and upload photo to Firebase Storage / local storage if newly cropped/edited
+    // 1. Process and upload photo to Firebase Storage / Firestore persistent data URL if newly cropped/edited
     if (processedPhotoBlob) {
       try {
         const uploadResult = await uploadStudentPhoto(diseCode, id, processedPhotoBlob);
@@ -511,7 +523,7 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
         }
       } catch (uploadErr: any) {
         console.warn('Student photo upload notice:', uploadErr);
-        finalPhotoUrl = URL.createObjectURL(processedPhotoBlob);
+        finalPhotoUrl = await blobToCompactDataUrl(processedPhotoBlob);
         finalPhotoPath = `schools/${diseCode}/students/${id}/photo.jpg`;
       }
     } else if (photoRemoved) {
@@ -520,6 +532,10 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
       }
       finalPhotoUrl = undefined;
       finalPhotoPath = undefined;
+    } else if (finalPhotoUrl && finalPhotoUrl.startsWith('blob:')) {
+      // Heal legacy expiring blob: URL into persistent compact data URL from IndexedDB
+      const healed = await getPhotoDataUrlFromLocalDb(finalPhotoPath);
+      finalPhotoUrl = healed || undefined;
     }
 
     const existingStudent = editingId ? students.find((s) => s.id === editingId) : undefined;

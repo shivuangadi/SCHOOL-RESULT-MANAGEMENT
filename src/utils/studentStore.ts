@@ -729,7 +729,13 @@ export const saveBulkStudents = async (
 
     if (existingId && studentMap.has(existingId)) {
       const existingObj = studentMap.get(existingId)!;
-      const mergedStudent = { ...existingObj, ...cleanStudent, id: existingId };
+      const mergedStudent: Student = {
+        ...existingObj,
+        ...cleanStudent,
+        id: existingId,
+        photoUrl: cleanStudent.photoUrl || existingObj.photoUrl,
+        photoPath: cleanStudent.photoPath || existingObj.photoPath,
+      };
       studentMap.set(existingId, mergedStudent);
       studentsToWrite.push(mergedStudent);
     } else {
