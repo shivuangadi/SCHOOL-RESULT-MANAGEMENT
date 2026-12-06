@@ -66,6 +66,7 @@ import {
   ArrowUp,
   ArrowDown,
   Languages,
+  Film,
 } from 'lucide-react';
 import {
   transliterateEnglishToKannada,
@@ -85,6 +86,10 @@ import { BulkExcelStudentEditorModal } from './BulkExcelStudentEditorModal';
 import { StudentPhotoEditorModal } from './StudentPhotoEditorModal';
 import { StudentPhotoImg } from './StudentPhotoImg';
 import { SatsUdiseReconciliationModal } from './SatsUdiseReconciliationModal';
+import { ExcelUploadGuideModal } from './ExcelUploadGuideModal';
+import { UdiseReconciliationGuideModal } from './UdiseReconciliationGuideModal';
+import { TcStudentDeleteGuideModal } from './TcStudentDeleteGuideModal';
+import { useBackButtonHandler } from '../utils/mobileBackNav';
 import {
   reconcileSatsWithExistingStudents,
   ReconciliationResult,
@@ -167,6 +172,12 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
   const [isBackupRestoreOpen, setIsBackupRestoreOpen] = useState(false);
   // Bulk Edit in Excel Sheet Modal State
   const [isBulkExcelEditOpen, setIsBulkExcelEditOpen] = useState(false);
+  // Excel Upload Animated Video & Visual Guide Modal State
+  const [isExcelGuideOpen, setIsExcelGuideOpen] = useState(false);
+  // UDISE+ Reconciliation Animated Video & Visual Guide Modal State
+  const [isUdiseGuideOpen, setIsUdiseGuideOpen] = useState(false);
+  // TC-Issued Student Delete Animated Video & Visual Guide Modal State
+  const [isTcDeleteGuideOpen, setIsTcDeleteGuideOpen] = useState(false);
 
   // 🔴 RESET ALL DATA State
   const [isResetAllModalOpen, setIsResetAllModalOpen] = useState(false);
@@ -229,6 +240,22 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
   const [importing, setImporting] = useState(false);
   const [parsedData, setParsedData] = useState<ParseResult | null>(null);
   const [importFileName, setImportFileName] = useState('');
+
+  // Mobile PWA Back-button handlers for Student Database modals & guides
+  useBackButtonHandler(isExcelGuideOpen, () => setIsExcelGuideOpen(false), 105);
+  useBackButtonHandler(isUdiseGuideOpen, () => setIsUdiseGuideOpen(false), 105);
+  useBackButtonHandler(isTcDeleteGuideOpen, () => setIsTcDeleteGuideOpen(false), 105);
+  useBackButtonHandler(isPhotoEditorOpen, () => setIsPhotoEditorOpen(false), 105);
+  useBackButtonHandler(studentToDelete !== null, () => setStudentToDelete(null), 90);
+  useBackButtonHandler(isTcModalOpen, () => setIsTcModalOpen(false), 70);
+  useBackButtonHandler(isCertModalOpen, () => setIsCertModalOpen(false), 70);
+  useBackButtonHandler(isDropboxOpen, () => setIsDropboxOpen(false), 70);
+  useBackButtonHandler(isImportModalOpen, () => setIsImportModalOpen(false), 70);
+  useBackButtonHandler(isReconciliationModalOpen, () => setIsReconciliationModalOpen(false), 70);
+  useBackButtonHandler(isBulkExcelEditOpen, () => setIsBulkExcelEditOpen(false), 70);
+  useBackButtonHandler(isClearModalOpen, () => setIsClearModalOpen(false), 70);
+  useBackButtonHandler(isBackupRestoreOpen, () => setIsBackupRestoreOpen(false), 70);
+  useBackButtonHandler(isResetAllModalOpen, () => setIsResetAllModalOpen(false), 70);
 
   const diseCode =
     effectiveSchoolRecord?.diseCode ||
@@ -1066,6 +1093,17 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
             <span>{importing ? 'Reading File...' : 'IMPORT EXCEL / JSON (SATS)'}</span>
           </button>
 
+          {/* EXCEL UPLOAD ANIMATED VIDEO & SCREENSHOT GUIDE BUTTON */}
+          <button
+            type="button"
+            onClick={() => setIsExcelGuideOpen(true)}
+            className="px-3.5 py-2 bg-gradient-to-r from-indigo-600 to-purple-600 hover:from-indigo-500 hover:to-purple-500 text-white font-black rounded-xl text-xs flex items-center gap-1.5 shadow-lg border border-indigo-300/40 transition transform hover:-translate-y-0.5 cursor-pointer"
+            title="ಎಕ್ಸೆಲ್ ಅಪ್‌ಲೋಡ್ ಮಾಡುವ ಅನಿಮೇಟೆಡ್ ವೀಡಿಯೊ ಮತ್ತು ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ಮಾರ್ಗದರ್ಶಿ ನೋಡಿ (Watch Excel Upload Animated Video Guide)"
+          >
+            <Film className="w-4 h-4 text-amber-300" />
+            <span>Excel ಅಪ್‌ಲೋಡ್ ವೀಡಿಯೊ ಮಾರ್ಗದರ್ಶಿ</span>
+          </button>
+
           {/* SATS–UDISE RECONCILIATION BUTTON */}
           <input
             type="file"
@@ -1083,6 +1121,28 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
           >
             <RefreshCw className={`w-4 h-4 text-slate-950 ${importing ? 'animate-spin' : ''}`} />
             <span>SATS–UDISE ಹೊಂದಾಣಿಕೆ (Reconcile SATS & DOB)</span>
+          </button>
+
+          {/* UDISE+ RECONCILIATION ANIMATED VIDEO & SCREENSHOT GUIDE BUTTON */}
+          <button
+            type="button"
+            onClick={() => setIsUdiseGuideOpen(true)}
+            className="px-3.5 py-2 bg-gradient-to-r from-sky-700 to-cyan-700 hover:from-sky-600 hover:to-cyan-600 text-white font-black rounded-xl text-xs flex items-center gap-1.5 shadow-lg border border-cyan-300/40 transition transform hover:-translate-y-0.5 cursor-pointer"
+            title="UDISE+ ಹೊಂದಾಣಿಕೆ ಎಕ್ಸೆಲ್ ಅಪ್‌ಲೋಡ್ ವೀಡಿಯೊ ಮತ್ತು ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ಮಾರ್ಗದರ್ಶಿ ನೋಡಿ (Watch UDISE+ Reconciliation Video Guide)"
+          >
+            <Film className="w-4 h-4 text-cyan-200" />
+            <span>UDISE+ ಹೊಂದಾಣಿಕೆ ವೀಡಿಯೊ</span>
+          </button>
+
+          {/* TC-ISSUED STUDENT DELETE ANIMATED VIDEO GUIDE BUTTON */}
+          <button
+            type="button"
+            onClick={() => setIsTcDeleteGuideOpen(true)}
+            className="px-3.5 py-2 bg-gradient-to-r from-rose-700 to-red-700 hover:from-rose-600 hover:to-red-600 text-white font-black rounded-xl text-xs flex items-center gap-1.5 shadow-lg border border-rose-300/40 transition transform hover:-translate-y-0.5 cursor-pointer"
+            title="TC ನೀಡಿದ ವಿದ್ಯಾರ್ಥಿಯನ್ನು ಡಾಟಾಬೇಸ್‌ನಿಂದ ಡಿಲೀಟ್ ಮಾಡುವ ವೀಡಿಯೊ ಮಾರ್ಗದರ್ಶಿ ನೋಡಿ"
+          >
+            <Film className="w-4 h-4 text-amber-300" />
+            <span>TC ಡಿಲೀಟ್ ವೀಡಿಯೊ</span>
           </button>
 
           {/* DOWNLOAD SAMPLE TEMPLATE */}
@@ -2694,6 +2754,29 @@ export const AddStudentData: React.FC<AddStudentDataProps> = ({
         imageFile={selectedPhotoFile}
         initialPhotoUrl={photoPreviewUrl}
         onPhotoProcessed={handlePhotoProcessed}
+      />
+
+      {/* Interactive Animated Video & Visual Screenshot Guide for Excel Upload */}
+      <ExcelUploadGuideModal
+        isOpen={isExcelGuideOpen}
+        onClose={() => setIsExcelGuideOpen(false)}
+        lang={lang === 'en' ? 'en' : 'kn'}
+        onStartUpload={() => fileInputRef.current?.click()}
+      />
+
+      {/* Interactive Animated Video & Visual Screenshot Guide for UDISE+ / SATS Reconciliation */}
+      <UdiseReconciliationGuideModal
+        isOpen={isUdiseGuideOpen}
+        onClose={() => setIsUdiseGuideOpen(false)}
+        lang={lang === 'en' ? 'en' : 'kn'}
+        onStartReconcileUpload={() => satsReconciliationFileInputRef.current?.click()}
+      />
+
+      {/* Interactive Animated Video & Visual Screenshot Guide for Deleting TC-Issued Student */}
+      <TcStudentDeleteGuideModal
+        isOpen={isTcDeleteGuideOpen}
+        onClose={() => setIsTcDeleteGuideOpen(false)}
+        lang={lang === 'en' ? 'en' : 'kn'}
       />
     </div>
   );

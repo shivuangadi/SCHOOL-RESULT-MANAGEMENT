@@ -12,6 +12,9 @@ import { SchoolRecord, StudentClass } from '../types';
  * - 8–10 -> ['8', '9', '10']
  * - 6–10 -> ['6', '7', '8', '9', '10']
  */
+const normalizeDigits = (val: string): string =>
+  val.replace(/[೦-೯]/g, (d) => String(d.charCodeAt(0) - 0x0ce6));
+
 export const getApplicableClasses = (
   schoolProfileOrRange?: SchoolRecord | string | null
 ): StudentClass[] => {
@@ -28,9 +31,9 @@ export const getApplicableClasses = (
     return ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
   }
 
-  const matches = schoolRange.match(/\d+/g);
+  const matches = normalizeDigits(schoolRange).match(/\d+/g);
   if (matches && matches.length > 0) {
-    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n));
+    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n) && n >= 1 && n <= 10);
     if (nums.length >= 2) {
       const minClass = Math.min(...nums);
       const maxClass = Math.max(...nums);

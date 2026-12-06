@@ -18,6 +18,7 @@ import {
 import { CceProgressTicker } from './CceProgressTicker';
 import { CceClassProgressModal } from './CceClassProgressModal';
 import { CceConsolidatedProgressModal } from './CceConsolidatedProgressModal';
+import { useBackButtonHandler } from '../utils/mobileBackNav';
 import { calculateSchoolCceMonitoringSummary } from '../utils/cceProgressMonitorHelper';
 
 interface ClasswiseStudentDashboardProps {
@@ -68,6 +69,14 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
   // State for Advanced CCE Result Monitoring Modals
   const [selectedDetailClass, setSelectedDetailClass] = useState<StudentClass | null>(null);
   const [isConsolidatedProgressOpen, setIsConsolidatedProgressOpen] = useState(false);
+
+  useBackButtonHandler(
+    studentDetailsModalState.isOpen,
+    () => setStudentDetailsModalState((prev) => ({ ...prev, isOpen: false })),
+    70
+  );
+  useBackButtonHandler(selectedDetailClass !== null, () => setSelectedDetailClass(null), 65);
+  useBackButtonHandler(isConsolidatedProgressOpen, () => setIsConsolidatedProgressOpen(false), 65);
 
   // Interactive hover/touch states for circular charts (pauses spin & displays segment info)
   const [hoveredDonutSlice, setHoveredDonutSlice] = useState<'boy' | 'girl' | null>(null);
@@ -123,7 +132,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
       unsubStudents();
       unsubMarks();
     };
-  }, [diseCode, academicYear]);
+  }, [diseCode, academicYear, isDemo, schoolRecord?.schoolRange]);
 
   // SINGLE SOURCE OF TRUTH: Classes configured in School Profile (schoolRange)
   const configuredClasses = useMemo(() => {
@@ -133,10 +142,16 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
     return getClassesFromRange(schoolRecord?.schoolRange);
   }, [schoolRecord?.schoolRange, isDemo, diseCode]);
 
+  // Strictly restrict all dashboard aggregates, charts, and CCE monitoring to configured classes
+  const rangeStudents = useMemo(() => {
+    const allowed = new Set<string>(configuredClasses);
+    return students.filter((s) => allowed.has(String(s.classStandard)));
+  }, [students, configuredClasses]);
+
   // Classwise Table Data strictly for configured range
   const classTableData = useMemo(() => {
     return configuredClasses.map((cls, idx) => {
-      const classStudents = students.filter((s) => s.classStandard === cls);
+      const classStudents = rangeStudents.filter((s) => s.classStandard === cls);
       const boys = classStudents.filter((s) => s.gender === 'Boy' || !s.gender).length;
       const girls = classStudents.filter((s) => s.gender === 'Girl').length;
       const total = classStudents.length;
@@ -188,7 +203,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
 
   const casteTableData = useMemo(() => {
     return casteCategories.map((cat, idx) => {
-      const catStudents = students.filter((s) => matchCategory(s.caste, s.religion) === cat.key);
+      const catStudents = rangeStudents.filter((s) => matchCategory(s.caste, s.religion) === cat.key);
       const boys = catStudents.filter((s) => s.gender === 'Boy' || !s.gender).length;
       const girls = catStudents.filter((s) => s.gender === 'Girl').length;
       const total = catStudents.length;
@@ -203,7 +218,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
         students: catStudents,
       };
     });
-  }, [students, casteCategories]);
+  }, [rangeStudents, casteCategories]);
 
   const totalCasteBoys = casteTableData.reduce((acc, c) => acc + c.boys, 0);
   const totalCasteGirls = casteTableData.reduce((acc, c) => acc + c.girls, 0);
@@ -218,7 +233,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
   // =========================================================================
   const schoolCceSummary = useMemo(() => {
     return calculateSchoolCceMonitoringSummary(
-      students,
+      rangeStudents,
       marksMap,
       configuredClasses,
       schoolRecord?.schoolMedium || 'Kannada',
@@ -226,17 +241,17 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
       diseCode,
       academicYear
     );
-  }, [students, marksMap, configuredClasses, schoolRecord, diseCode, academicYear]);
+  }, [rangeStudents, marksMap, configuredClasses, schoolRecord, diseCode, academicYear]);
 
   const cceProgress = useMemo(() => {
-    return calculateClasswiseExamProgress(students, marksMap);
-  }, [students, marksMap]);
+    return calculateClasswiseExamProgress(rangeStudents, marksMap);
+  }, [rangeStudents, marksMap]);
 
   const configuredClassesProgress = useMemo(() => {
     return configuredClasses.map((cls) => {
       const found = cceProgress.find((p) => String(p.classStandard) === String(cls));
       if (found) return found;
-      const classStudents = students.filter((s) => s.classStandard === cls);
+      const classStudents = rangeStudents.filter((s) => s.classStandard === cls);
       return {
         classStandard: Number(cls) as any,
         totalStudents: classStudents.length,
@@ -249,7 +264,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
         overallPercent: 0,
       };
     });
-  }, [configuredClasses, cceProgress, students]);
+  }, [configuredClasses, cceProgress, rangeStudents]);
 
   const overallConfiguredPercent = useMemo(() => {
     if (configuredClassesProgress.length === 0) return 0;
@@ -289,7 +304,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
 
   const classwiseCategoryAbstract = useMemo(() => {
     return configuredClasses.map((cls, idx) => {
-      const classStudents = students.filter((s) => s.classStandard === cls);
+      const classStudents = rangeStudents.filter((s) => s.classStandard === cls);
 
       const sc = classStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'SC');
       const st = classStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'ST');
@@ -314,13 +329,13 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
         total: getCounts(classStudents),
       };
     });
-  }, [configuredClasses, students, schoolRecord?.schoolMedium]);
+  }, [configuredClasses, rangeStudents, schoolRecord?.schoolMedium]);
 
   const abstractTotals = useMemo(() => {
-    const sc = students.filter((s) => getMajorCategory(s.caste, s.religion) === 'SC');
-    const st = students.filter((s) => getMajorCategory(s.caste, s.religion) === 'ST');
-    const obc = students.filter((s) => getMajorCategory(s.caste, s.religion) === 'OBC');
-    const gm = students.filter((s) => getMajorCategory(s.caste, s.religion) === 'GM');
+    const sc = rangeStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'SC');
+    const st = rangeStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'ST');
+    const obc = rangeStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'OBC');
+    const gm = rangeStudents.filter((s) => getMajorCategory(s.caste, s.religion) === 'GM');
 
     const getCounts = (list: Student[]) => ({
       m: list.filter((s) => s.gender === 'Boy' || !s.gender).length,
@@ -334,12 +349,12 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
       st: getCounts(st),
       obc: getCounts(obc),
       gm: getCounts(gm),
-      total: getCounts(students),
+      total: getCounts(rangeStudents),
     };
-  }, [students]);
+  }, [rangeStudents]);
 
   const categoryPieData = useMemo(() => {
-    const grand = grandTotal || students.length;
+    const grand = grandTotal || rangeStudents.length;
     const catList = [
       {
         key: 'SC',
@@ -390,10 +405,10 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
         percentage,
       };
     });
-  }, [abstractTotals, grandTotal, students.length]);
+  }, [abstractTotals, grandTotal, rangeStudents.length]);
 
   const renderPieSvgSlices = () => {
-    const grand = students.length;
+    const grand = grandTotal;
     if (grand === 0) {
       return <circle cx="100" cy="100" r="80" fill="#e2e8f0" />;
     }
@@ -480,7 +495,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
 
   // Click Handlers for Details Modal
   const handleOpenBoysList = () => {
-    const allBoys = students.filter((s) => s.gender === 'Boy' || !s.gender);
+    const allBoys = rangeStudents.filter((s) => s.gender === 'Boy' || !s.gender);
     setStudentDetailsModalState({
       isOpen: true,
       title: isKn ? `ಬಾಲಕರ ವಿವರ ಪಟ್ಟಿ (ಒಟ್ಟು: ${allBoys.length})` : `List of Boys (Total: ${allBoys.length})`,
@@ -490,7 +505,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
   };
 
   const handleOpenGirlsList = () => {
-    const allGirls = students.filter((s) => s.gender === 'Girl');
+    const allGirls = rangeStudents.filter((s) => s.gender === 'Girl');
     setStudentDetailsModalState({
       isOpen: true,
       title: isKn ? `ಬಾಲಕಿಯರ ವಿವರ ಪಟ್ಟಿ (ಒಟ್ಟು: ${allGirls.length})` : `List of Girls (Total: ${allGirls.length})`,
@@ -502,9 +517,9 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
   const handleOpenAllStudentsList = () => {
     setStudentDetailsModalState({
       isOpen: true,
-      title: isKn ? `ಶಾಲೆಯ ಒಟ್ಟು ವಿದ್ಯಾರ್ಥಿಗಳ ಪಟ್ಟಿ (ಒಟ್ಟು: ${students.length})` : `All Students List (Total: ${students.length})`,
+      title: isKn ? `ಶಾಲೆಯ ಒಟ್ಟು ವಿದ್ಯಾರ್ಥಿಗಳ ಪಟ್ಟಿ (ಒಟ್ಟು: ${rangeStudents.length})` : `All Students List (Total: ${rangeStudents.length})`,
       subtitle: `${schoolRecord?.schoolName || 'Govt School'} • DISE: ${diseCode} • ತಾಲೂಕು: ${talukName}`,
-      students: students,
+      students: rangeStudents,
     });
   };
 
@@ -946,7 +961,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
                 </div>
               </div>
               <span className="px-3 py-1 rounded-full bg-indigo-950 text-white font-black text-xs sm:text-sm font-mono shadow-xs shrink-0">
-                Total: {students.length}
+                Total: {grandTotal}
               </span>
             </div>
 
@@ -1614,7 +1629,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
           isOpen={Boolean(selectedDetailClass)}
           onClose={() => setSelectedDetailClass(null)}
           classStandard={selectedDetailClass}
-          students={students}
+          students={rangeStudents}
           marksMap={marksMap}
           schoolRecord={schoolRecord}
           academicYear={academicYear}
@@ -1626,7 +1641,7 @@ export const ClasswiseStudentDashboard: React.FC<ClasswiseStudentDashboardProps>
         <CceConsolidatedProgressModal
           isOpen={isConsolidatedProgressOpen}
           onClose={() => setIsConsolidatedProgressOpen(false)}
-          students={students}
+          students={rangeStudents}
           marksMap={marksMap}
           configuredClasses={configuredClasses}
           schoolRecord={schoolRecord}

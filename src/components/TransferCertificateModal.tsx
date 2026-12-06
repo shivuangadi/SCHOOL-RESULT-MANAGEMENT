@@ -33,12 +33,16 @@ import {
   Copy,
   PrinterCheck,
   Volume2,
+  Film,
+  Trash2,
 } from 'lucide-react';
 import {
   isSpeechSynthesisSupported,
   speakTcEditConfirmPrompt,
+  speakTcIssuedDeleteStudentAdvice,
   stopMarksSpeech,
 } from '../utils/marksVoiceHelper';
+import { TcStudentDeleteGuideModal } from './TcStudentDeleteGuideModal';
 
 interface TransferCertificateModalProps {
   isOpen: boolean;
@@ -69,6 +73,8 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
   const [isEditMode, setIsEditMode] = useState<boolean>(true);
   const [paperSize, setPaperSize] = useState<'A4' | 'Legal'>('A4');
   const [showPreviewModal, setShowPreviewModal] = useState<boolean>(false);
+  const [isTcDeleteGuideOpen, setIsTcDeleteGuideOpen] = useState<boolean>(false);
+  const [showPostIssueDeleteAdvice, setShowPostIssueDeleteAdvice] = useState<boolean>(false);
   const [statusMessage, setStatusMessage] = useState<{ text: string; type: 'success' | 'warn' | 'info' } | null>(null);
 
   // Printable container ref
@@ -233,7 +239,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
     );
   };
 
-  // Finalize and Issue TC
+  // Finalize and Issue TC + speak voice advice to delete student from Student Database
   const handleFinalizeIssue = () => {
     if (!tcData || !currentStudent || !schoolRecord?.diseCode) return;
     const updated = {
@@ -243,10 +249,12 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
     };
     setTcData(updated);
     saveStoredTcRecord(schoolRecord.diseCode, currentStudent.id, updated);
+    setShowPostIssueDeleteAdvice(true);
+    speakTcIssuedDeleteStudentAdvice(docLang);
     showToast(
       docLang === 'kn'
-        ? 'ವರ್ಗಾವಣೆ ಪ್ರಮಾಣಪತ್ರ ಅಧಿಕೃತವಾಗಿ ನೀಡಲಾಗಿದೆ! (TC Issued Successfully)'
-        : 'Transfer Certificate Issued Officially!',
+        ? 'ವರ್ಗಾವಣೆ ಪ್ರಮಾಣಪತ್ರ ಅಧಿಕೃತವಾಗಿ ನೀಡಲಾಗಿದೆ! ದಯವಿಟ್ಟು ವಿದ್ಯಾರ್ಥಿ ಡಾಟಾಬೇಸ್‌ನಿಂದ ಮಗುವಿನ ಹೆಸರನ್ನು ಡಿಲೀಟ್ ಮಾಡಿ.'
+        : 'Transfer Certificate Issued! Please delete this student from Student Database.',
       'success'
     );
   };
@@ -1464,7 +1472,7 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                     : 'Editing Mode: Review or edit any details as needed, then click "Confirm & Print" to view the clean printable certificate.'}
                 </span>
               </div>
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 {tcVoiceSupported && (
                   <button
                     type="button"
@@ -1478,10 +1486,51 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
                 )}
                 <button
                   type="button"
+                  onClick={() => setIsTcDeleteGuideOpen(true)}
+                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-xs font-black flex items-center gap-1 shadow-xs transition cursor-pointer"
+                  title="TC ನೀಡಿದ ನಂತರ ವಿದ್ಯಾರ್ಥಿಯನ್ನು ಡಾಟಾಬೇಸ್‌ನಿಂದ ಡಿಲೀಟ್ ಮಾಡುವ ವೀಡಿಯೊ ನೋಡಿ"
+                >
+                  <Film className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{docLang === 'kn' ? 'TC ನಂತರ ಡಿಲೀಟ್ ವೀಡಿಯೊ' : 'Delete Student Video'}</span>
+                </button>
+                <button
+                  type="button"
                   onClick={handleConfirmAndOpenPrint}
                   className="px-3 py-1 bg-emerald-600 hover:bg-emerald-500 text-white rounded-lg text-xs font-black shadow-xs transition"
                 >
                   {docLang === 'kn' ? 'ದೃಢೀಕರಿಸಿ (Confirm) →' : 'Confirm & Proceed →'}
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Post-TC Issued Voice Advice Banner */}
+          {showPostIssueDeleteAdvice && (
+            <div className="bg-rose-50 border-b border-rose-200 px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs font-bold text-rose-950 print:hidden">
+              <div className="flex items-center gap-2">
+                <Trash2 className="w-4 h-4 text-rose-600 shrink-0" />
+                <span>
+                  {docLang === 'kn'
+                    ? 'TC ನೀಡಲಾಗಿದೆ: ದಯವಿಟ್ಟು ಈ ವಿದ್ಯಾರ್ಥಿಯ ಹೆಸರನ್ನು ವಿದ್ಯಾರ್ಥಿ ಡಾಟಾಬೇಸ್‌ನಿಂದ ಡಿಲೀಟ್ ಮಾಡಿ (ದಾಖಲೆ ಡ್ರಾಪ್‌ಬಾಕ್ಸ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿರುತ್ತದೆ).'
+                    : 'TC Issued: Please delete this student from Student Database (record stays safely archived in Dropbox).'}
+                </span>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => speakTcIssuedDeleteStudentAdvice(docLang)}
+                  className="px-2.5 py-1 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Volume2 className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{docLang === 'kn' ? 'ಧ್ವನಿ ಸಲಹೆ ಕೇಳಿ' : 'Replay Advice'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setIsTcDeleteGuideOpen(true)}
+                  className="px-2.5 py-1 bg-rose-600 hover:bg-rose-700 text-white rounded-lg text-[11px] font-black flex items-center gap-1 cursor-pointer transition"
+                >
+                  <Film className="w-3.5 h-3.5 text-amber-300" />
+                  <span>{docLang === 'kn' ? 'ಡಿಲೀಟ್ ವೀಡಿಯೊ ನೋಡಿ' : 'Watch Delete Video'}</span>
                 </button>
               </div>
             </div>
@@ -1504,10 +1553,22 @@ export const TransferCertificateModal: React.FC<TransferCertificateModalProps> =
           filename={pdfFilename}
           paperSize={paperSize}
           onPaperSizeChange={(newSize) => setPaperSize(newSize)}
+          docLang={docLang}
+          onTcIssued={handleFinalizeIssue}
+          onReplayDeleteAdvice={() => speakTcIssuedDeleteStudentAdvice(docLang)}
+          onOpenDeleteGuide={() => setIsTcDeleteGuideOpen(true)}
         >
           {renderCertificateContent(true)}
         </TransferCertificatePreviewModal>
       )}
+
+      {/* Interactive 5-Step Animated Video Guide: Delete Student from Database after TC */}
+      <TcStudentDeleteGuideModal
+        isOpen={isTcDeleteGuideOpen}
+        onClose={() => setIsTcDeleteGuideOpen(false)}
+        lang={docLang}
+        studentName={cleanStudentName}
+      />
     </>
   );
 };

@@ -814,11 +814,14 @@ export const saveBulkStudents = async (
  * Extracts the highest class offered by the school based on schoolRange
  * (e.g. "1 ರಿಂದ 10 ನೇ ತರಗತಿ" -> 10, "1 ರಿಂದ 8 ನೇ ತರಗತಿ" -> 8, "1 ರಿಂದ 5 ನೇ ತರಗತಿ" -> 5)
  */
+const normalizeKannadaRangeDigits = (val: string): string =>
+  val.replace(/[೦-೯]/g, (d) => String(d.charCodeAt(0) - 0x0ce6));
+
 export const getHighestClassFromRange = (schoolRange?: string): number => {
   if (!schoolRange) return 10;
-  const matches = schoolRange.match(/\d+/g);
+  const matches = normalizeKannadaRangeDigits(schoolRange).match(/\d+/g);
   if (matches && matches.length > 0) {
-    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n));
+    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n) && n >= 1 && n <= 10);
     if (nums.length > 0) {
       return Math.max(...nums);
     }
@@ -836,14 +839,21 @@ export const getHighestClassFromRange = (schoolRange?: string): number => {
  */
 export const getClassesFromRange = (schoolRange?: string): StudentClass[] => {
   if (!schoolRange) return ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
-  const matches = schoolRange.match(/\d+/g);
+  const matches = normalizeKannadaRangeDigits(schoolRange).match(/\d+/g);
   if (matches && matches.length > 0) {
-    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n));
-    if (nums.length > 0) {
+    const nums = matches.map((n) => parseInt(n, 10)).filter((n) => !isNaN(n) && n >= 1 && n <= 10);
+    if (nums.length >= 2) {
       const minClass = Math.min(...nums);
       const maxClass = Math.max(...nums);
       const classes: StudentClass[] = [];
       for (let c = minClass; c <= maxClass; c++) {
+        classes.push(String(c) as StudentClass);
+      }
+      return classes;
+    } else if (nums.length === 1) {
+      const maxClass = nums[0];
+      const classes: StudentClass[] = [];
+      for (let c = 1; c <= maxClass; c++) {
         classes.push(String(c) as StudentClass);
       }
       return classes;

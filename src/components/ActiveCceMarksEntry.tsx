@@ -24,7 +24,7 @@ import {
   saveStudentMarks,
   subscribeSchoolMarks,
 } from '../utils/marksStore';
-import { compareStudentNamesAlpha } from '../utils/studentStore';
+import { compareStudentNamesAlpha, getClassesFromRange } from '../utils/studentStore';
 import {
   executeReportPrint,
   downloadElementAsPdf,
@@ -117,49 +117,87 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
   const schoolMedium = schoolRecord?.schoolMedium || 'Kannada';
   const isKannadaOrEnglish = schoolMedium === 'Kannada' || schoolMedium === 'English';
 
+  // Strictly respect School Profile class range (e.g., 1-5, 1-7, 1-8, 6-10)
+  const configuredClasses = useMemo(
+    () => getClassesFromRange(schoolRecord?.schoolRange),
+    [schoolRecord?.schoolRange]
+  );
+  const primaryClasses = useMemo(
+    () => configuredClasses.filter((c) => ['1', '2', '3', '4', '5'].includes(c)),
+    [configuredClasses]
+  );
+  const hpClasses = useMemo(
+    () => configuredClasses.filter((c) => ['6', '7', '8'].includes(c)),
+    [configuredClasses]
+  );
+
   // Active Tab: 1 to 6
   const [activeTab, setActiveTab] = useState<CceTabKey>('page1');
 
   // Wing Selection: 'primary' (Classes 1-5) or 'higherPrimary' (Classes 6-8)
-  // Kept in separate tabs for all mediums
   const [activeWing, setActiveWing] = useState<'primary' | 'higherPrimary'>(() => {
-    if (initialClass && initialClass >= 6 && initialClass <= 8) {
+    if (initialClass && hpClasses.includes(String(initialClass) as any)) {
+      return 'higherPrimary';
+    }
+    if (primaryClasses.length === 0 && hpClasses.length > 0) {
       return 'higherPrimary';
     }
     return 'primary';
   });
 
-  // Selected Class (1 to 8)
+  // Selected Class restricted to configured classes
   const [selectedClass, setSelectedClass] = useState<string>(() => {
-    if (initialClass && initialClass >= 1 && initialClass <= 8) {
+    if (initialClass && configuredClasses.includes(String(initialClass) as any)) {
       return String(initialClass);
     }
-    return '3';
+    if (primaryClasses.includes('3' as any)) return '3';
+    return primaryClasses[0] || hpClasses[0] || '1';
   });
 
   const isHp = activeWing === 'higherPrimary';
 
+  // Auto-sync active wing and selected class whenever School Profile schoolRange changes
+  useEffect(() => {
+    if (activeWing === 'higherPrimary') {
+      if (hpClasses.length === 0 && primaryClasses.length > 0) {
+        setActiveWing('primary');
+        setSelectedClass(primaryClasses[0]);
+      } else if (hpClasses.length > 0 && !hpClasses.includes(selectedClass as any)) {
+        setSelectedClass(hpClasses[0]);
+      }
+    } else {
+      if (primaryClasses.length === 0 && hpClasses.length > 0) {
+        setActiveWing('higherPrimary');
+        setSelectedClass(hpClasses[0]);
+      } else if (primaryClasses.length > 0 && !primaryClasses.includes(selectedClass as any)) {
+        setSelectedClass(primaryClasses[0]);
+      }
+    }
+  }, [activeWing, selectedClass, primaryClasses, hpClasses]);
+
   // Synchronize when initialClass prop changes
   useEffect(() => {
-    if (initialClass && initialClass >= 1 && initialClass <= 8) {
+    if (initialClass && configuredClasses.includes(String(initialClass) as any)) {
       setSelectedClass(String(initialClass));
-      if (initialClass >= 6) {
+      if (hpClasses.includes(String(initialClass) as any)) {
         setActiveWing('higherPrimary');
-      } else {
+      } else if (primaryClasses.includes(String(initialClass) as any)) {
         setActiveWing('primary');
       }
     }
-  }, [initialClass]);
+  }, [initialClass, configuredClasses, primaryClasses, hpClasses]);
 
   const handleSwitchWing = (wing: 'primary' | 'higherPrimary') => {
+    if (wing === 'higherPrimary' && hpClasses.length === 0) return;
+    if (wing === 'primary' && primaryClasses.length === 0) return;
     setActiveWing(wing);
     if (wing === 'higherPrimary') {
-      if (!['6', '7', '8'].includes(selectedClass)) {
-        setSelectedClass('6');
+      if (!hpClasses.includes(selectedClass as any)) {
+        setSelectedClass(hpClasses[0] || '6');
       }
     } else {
-      if (!['1', '2', '3', '4', '5'].includes(selectedClass)) {
-        setSelectedClass('3');
+      if (!primaryClasses.includes(selectedClass as any)) {
+        setSelectedClass(primaryClasses.includes('3' as any) ? '3' : primaryClasses[0] || '1');
       }
     }
     if (activeTab === 'sats') {
@@ -974,39 +1012,49 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
           </div>
 
           <div className="flex items-center gap-2 bg-slate-950 p-1.5 rounded-2xl border border-slate-800 shrink-0">
-            {/* Tab 1: 1-5th Class Result Entry */}
-            <button
-              type="button"
-              onClick={() => handleSwitchWing('primary')}
-              className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
-                activeWing === 'primary'
-                  ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg ring-2 ring-blue-300'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <BookOpen className="w-4 h-4 text-amber-300" />
-              <span>೧-೫ನೇ ತರಗತಿ ಫಲಿತಾಂಶ ದಾಖಲಾತಿ</span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-950 text-blue-200">
-                1st–5th Std
-              </span>
-            </button>
+            {/* Tab 1: Primary Class Result Entry (shown only when school range includes classes 1-5) */}
+            {primaryClasses.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSwitchWing('primary')}
+                className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
+                  activeWing === 'primary'
+                    ? 'bg-gradient-to-r from-blue-600 to-indigo-600 text-white shadow-lg ring-2 ring-blue-300'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <BookOpen className="w-4 h-4 text-amber-300" />
+                <span>{primaryClasses[0]}–{primaryClasses[primaryClasses.length - 1]}ನೇ ತರಗತಿ ಫಲಿತಾಂಶ ದಾಖಲಾತಿ</span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-blue-950 text-blue-200">
+                  {primaryClasses[0]}–{primaryClasses[primaryClasses.length - 1]} Std
+                </span>
+              </button>
+            )}
 
-            {/* Tab 2: 6-8th Class Result Entry */}
-            <button
-              type="button"
-              onClick={() => handleSwitchWing('higherPrimary')}
-              className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
-                activeWing === 'higherPrimary'
-                  ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg ring-2 ring-emerald-300'
-                  : 'text-slate-300 hover:text-white hover:bg-slate-800'
-              }`}
-            >
-              <Layers className="w-4 h-4 text-amber-300" />
-              <span>೬-೮ನೇ ತರಗತಿ ಫಲಿತಾಂಶ ದಾಖಲಾತಿ</span>
-              <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-200">
-                6th–8th Std
-              </span>
-            </button>
+            {/* Tab 2: Higher Primary Class Result Entry (shown only when school range includes classes 6-8) */}
+            {hpClasses.length > 0 && (
+              <button
+                type="button"
+                onClick={() => handleSwitchWing('higherPrimary')}
+                className={`px-4 py-2.5 rounded-xl font-black text-xs sm:text-sm flex items-center gap-2 transition cursor-pointer ${
+                  activeWing === 'higherPrimary'
+                    ? 'bg-gradient-to-r from-emerald-600 to-teal-600 text-white shadow-lg ring-2 ring-emerald-300'
+                    : 'text-slate-300 hover:text-white hover:bg-slate-800'
+                }`}
+              >
+                <Layers className="w-4 h-4 text-amber-300" />
+                <span>
+                  {hpClasses.length === 1
+                    ? `${hpClasses[0]}ನೇ ತರಗತಿ ಫಲಿತಾಂಶ ದಾಖಲಾತಿ`
+                    : `${hpClasses[0]}–${hpClasses[hpClasses.length - 1]}ನೇ ತರಗತಿ ಫಲಿತಾಂಶ ದಾಖಲಾತಿ`}
+                </span>
+                <span className="text-[10px] font-bold px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-200">
+                  {hpClasses.length === 1
+                    ? `${hpClasses[0]} Std`
+                    : `${hpClasses[0]}–${hpClasses[hpClasses.length - 1]} Std`}
+                </span>
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -1316,13 +1364,17 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
       <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-sm flex flex-wrap items-center justify-between gap-4">
         {/* Left Side: Selectors (Class 1-5 or 6-8, Subject, Teacher Name, Working Days) */}
         <div className="flex flex-wrap items-center gap-3">
-          {/* Class Buttons & Dropdown - Distinct for 1-5 vs 6-8 */}
+          {/* Class Buttons & Dropdown - Strictly filtered by School Profile class range */}
           <div className="flex items-center gap-2 bg-slate-100 px-3 py-1.5 rounded-xl border border-slate-300">
             <span className="text-xs font-black text-slate-700">
-              {isHp ? '೬-೮ ತರಗತಿ:' : '೧-೫ ತರಗತಿ:'}
+              {isHp
+                ? hpClasses.length === 1
+                  ? `${hpClasses[0]}ನೇ ತರಗತಿ:`
+                  : `${hpClasses[0] || 6}–${hpClasses[hpClasses.length - 1] || 8} ತರಗತಿ:`
+                : `${primaryClasses[0] || 1}–${primaryClasses[primaryClasses.length - 1] || 5} ತರಗತಿ:`}
             </span>
             <div className="flex items-center gap-1">
-              {(isHp ? ['6', '7', '8'] : ['1', '2', '3', '4', '5']).map((cls) => (
+              {(isHp ? hpClasses : primaryClasses).map((cls) => (
                 <button
                   key={cls}
                   type="button"
@@ -1344,7 +1396,7 @@ export const ActiveCceMarksEntry: React.FC<ActiveCceMarksEntryProps> = ({
               onChange={(e) => handleSelectClass(e.target.value)}
               className="bg-transparent font-black text-xs text-blue-900 focus:outline-none cursor-pointer ml-1"
             >
-              {(isHp ? ['6', '7', '8'] : ['1', '2', '3', '4', '5']).map((cls) => (
+              {(isHp ? hpClasses : primaryClasses).map((cls) => (
                 <option key={cls} value={cls}>
                   {cls}ನೇ ತರಗತಿ ({formatClassStd(cls)})
                 </option>

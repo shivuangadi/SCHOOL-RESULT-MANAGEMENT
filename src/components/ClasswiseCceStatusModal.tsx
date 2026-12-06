@@ -1,6 +1,7 @@
 import React from 'react';
 import { Student, StudentClass, SchoolRecord } from '../types';
 import { calculateClasswiseExamProgress, getRealMarksFromLocal } from '../utils/marksStore';
+import { getClassesFromRange } from '../utils/studentStore';
 import {
   X,
   Award,
@@ -46,8 +47,13 @@ export const ClasswiseCceStatusModal: React.FC<ClasswiseCceStatusModalProps> = (
   if (!isOpen) return null;
 
   const diseCode = schoolRecord?.diseCode || '';
+  const configuredClasses = getClassesFromRange(schoolRecord?.schoolRange);
+  const allowedSet = new Set<string>(configuredClasses);
+  const rangeStudents = students.filter((s) => allowedSet.has(String(s.classStandard)));
   const marksMap = getRealMarksFromLocal(diseCode);
-  const progressList = calculateClasswiseExamProgress(students, marksMap);
+  const progressList = calculateClasswiseExamProgress(rangeStudents, marksMap).filter((p) =>
+    allowedSet.has(String(p.classStandard))
+  );
 
   const talukName = schoolRecord?.taluk || 'ಬೆಳಗಾವಿ ಗ್ರಾಮೀಣ';
   const medium = schoolRecord?.schoolMedium || schoolRecord?.medium || '';
@@ -55,7 +61,7 @@ export const ClasswiseCceStatusModal: React.FC<ClasswiseCceStatusModalProps> = (
     medium.includes('ಕನ್ನಡ') ||
     medium.toLowerCase().includes('kannada') ||
     !medium;
-  const totalStudents = students.length;
+  const totalStudents = rangeStudents.length;
   const overallAverage =
     progressList.reduce((acc, curr) => acc + curr.overallPercent, 0) / (progressList.length || 1);
 

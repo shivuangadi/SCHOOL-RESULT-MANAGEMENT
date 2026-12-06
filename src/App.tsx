@@ -3,10 +3,15 @@
  * SPDX-License-Identifier: Apache-2.0
  */
 
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import { LanguageProvider, useLanguage } from './context/LanguageContext';
 import { Header, NavCategory } from './components/Header';
+import {
+  initMobileBackNavigation,
+  useBackButtonHandler,
+  ensureMobileBackGuard,
+} from './utils/mobileBackNav';
 import { Footer } from './components/Footer';
 import { LoginCard } from './components/LoginCard';
 import { LeftFeaturePills } from './components/LeftFeaturePills';
@@ -67,9 +72,85 @@ const MainAppContent: React.FC = () => {
   const [isAdminLoginOpen, setIsAdminLoginOpen] = useState(false);
   const [isExpiryReminderOpen, setIsExpiryReminderOpen] = useState(false);
   const [hasAutoPromptedExpiry, setHasAutoPromptedExpiry] = useState(false);
+  const [isAiAssistantOpen, setIsAiAssistantOpen] = useState(false);
 
   // Admin view toggle (if admin wants to preview school dashboard)
   const [adminViewMode, setAdminViewMode] = useState<'admin' | 'school'>('admin');
+
+  // Mobile PWA Back-Button Navigation History Stack & Exit Toast
+  const navHistoryRef = useRef<NavCategory[]>(['home']);
+  const [showBackExitToast, setShowBackExitToast] = useState(false);
+
+  const handleSelectNavTab = useCallback((nextTab: NavCategory) => {
+    setActiveNavTab((prevTab) => {
+      if (prevTab !== nextTab) {
+        const stack = navHistoryRef.current;
+        if (nextTab === 'home') {
+          navHistoryRef.current = ['home'];
+        } else if (stack[stack.length - 1] !== nextTab) {
+          navHistoryRef.current = [...stack.slice(-15), nextTab];
+        }
+        ensureMobileBackGuard();
+      }
+      return nextTab;
+    });
+  }, []);
+
+  useEffect(() => {
+    return initMobileBackNavigation(
+      () => setShowBackExitToast(true),
+      () => setShowBackExitToast(false)
+    );
+  }, []);
+
+  // Reset tab history on logout/login switch
+  useEffect(() => {
+    navHistoryRef.current = ['home'];
+    setActiveNavTab('home');
+  }, [currentUser?.uid, isAdmin]);
+
+  // Priority 80: Close top-level App modals on mobile Back
+  useBackButtonHandler(isPaymentModalOpen, () => setIsPaymentModalOpen(false), 80);
+  useBackButtonHandler(isForgotPasswordOpen, () => setIsForgotPasswordOpen(false), 80);
+  useBackButtonHandler(isAdminLoginOpen, () => setIsAdminLoginOpen(false), 80);
+  useBackButtonHandler(isExpiryReminderOpen, () => setIsExpiryReminderOpen(false), 80);
+
+  // Priority 25: Demo Reports tab -> Demo School Dashboard
+  useBackButtonHandler(
+    isDemoMode && demoTab === 'demoReports',
+    () => setDemoTab('schoolDashboard'),
+    25
+  );
+
+  // Priority 15: Navigate back through previous dashboard tabs (e.g. Marks Entry -> Student Database -> Home)
+  useBackButtonHandler(
+    activeNavTab !== 'home',
+    () => {
+      const stack = navHistoryRef.current;
+      if (stack.length > 1) {
+        stack.pop();
+        const prevTab = stack[stack.length - 1] || 'home';
+        setActiveNavTab(prevTab);
+      } else {
+        navHistoryRef.current = ['home'];
+        setActiveNavTab('home');
+      }
+    },
+    15
+  );
+
+  // Priority 10: Admin impersonation / Admin preview / Demo mode -> previous root screen
+  useBackButtonHandler(isImpersonating, () => exitImpersonation(), 10);
+  useBackButtonHandler(
+    isAdmin && adminViewMode === 'school',
+    () => setAdminViewMode('admin'),
+    10
+  );
+  useBackButtonHandler(
+    isDemoMode && demoTab === 'schoolDashboard' && activeNavTab === 'home',
+    () => setIsDemoMode(false),
+    10
+  );
 
   // Days left calculation for Pass Key validity
   const calculateDaysLeft = (): number => {
@@ -108,6 +189,7 @@ const MainAppContent: React.FC = () => {
   };
 
   const handleGoHome = () => {
+    navHistoryRef.current = ['home'];
     setActiveNavTab('home');
     if (isDemoMode) {
       setDemoTab('schoolDashboard');
@@ -154,7 +236,9 @@ const MainAppContent: React.FC = () => {
         onGoHome={handleGoHome}
         onOpenRenewalModal={() => setIsExpiryReminderOpen(true)}
         activeNavTab={activeNavTab}
-        onSelectNavTab={setActiveNavTab}
+        onSelectNavTab={handleSelectNavTab}
+        isAiAssistantOpen={isAiAssistantOpen}
+        onOpenAiAssistant={() => setIsAiAssistantOpen((prev) => !prev)}
       />
 
       {/* Admin Impersonation Active Banner */}
@@ -230,7 +314,7 @@ const MainAppContent: React.FC = () => {
                 overrideSchoolRecord={DEMO_SCHOOL_DATA}
                 onOpenPaymentModal={() => handleOpenPaymentModal({ dise: '29010100101', schoolName: DEMO_SCHOOL_DATA.schoolName })}
                 activeCategory={activeNavTab}
-                onSelectCategory={setActiveNavTab}
+                onSelectCategory={handleSelectNavTab}
                 isDemoMode={true}
               />
             ) : (
@@ -295,7 +379,7 @@ const MainAppContent: React.FC = () => {
                 <SchoolDashboard
                   onOpenPaymentModal={() => handleOpenPaymentModal()}
                   activeCategory={activeNavTab}
-                  onSelectCategory={setActiveNavTab}
+                  onSelectCategory={handleSelectNavTab}
                 />
               </div>
             )}
@@ -318,7 +402,7 @@ const MainAppContent: React.FC = () => {
               <SchoolDashboard
                 onOpenPaymentModal={() => handleOpenPaymentModal()}
                 activeCategory={activeNavTab}
-                onSelectCategory={setActiveNavTab}
+                onSelectCategory={handleSelectNavTab}
               />
             ) : schoolRecord?.status === 'SUSPENDED' ||
               schoolRecord?.status === 'EXPIRED' ||
@@ -328,7 +412,7 @@ const MainAppContent: React.FC = () => {
               <SchoolDashboard
                 onOpenPaymentModal={() => handleOpenPaymentModal()}
                 activeCategory={activeNavTab}
-                onSelectCategory={setActiveNavTab}
+                onSelectCategory={handleSelectNavTab}
               />
             )}
           </div>
@@ -411,8 +495,10 @@ const MainAppContent: React.FC = () => {
         }
       />
 
-      {/* Built-in SRMS AI Help Assistant (Available across all screens) */}
+      {/* Built-in SRMS AI Help Assistant (Available across all screens & modals) */}
       <AppAiAssistant
+        isOpen={isAiAssistantOpen}
+        onOpenChange={setIsAiAssistantOpen}
         appContext={{
           activeSection: isLandingView
             ? 'Login / Registration'
@@ -430,6 +516,17 @@ const MainAppContent: React.FC = () => {
           lang,
         }}
       />
+
+      {/* Mobile PWA Double-Back-to-Exit Toast */}
+      {showBackExitToast && (
+        <div className="fixed bottom-6 left-1/2 -translate-x-1/2 z-[160] print:hidden pointer-events-none px-4 w-full max-w-sm flex justify-center">
+          <div className="bg-slate-950/95 text-white border border-amber-400/50 shadow-2xl rounded-2xl px-4 py-2.5 text-xs sm:text-sm font-bold text-center">
+            {lang === 'kn'
+              ? 'ಆ್ಯಪ್ ಮುಚ್ಚಲು ಮತ್ತೊಮ್ಮೆ ಬ್ಯಾಕ್ ಒತ್ತಿ'
+              : 'Press back again to exit app'}
+          </div>
+        </div>
+      )}
     </div>
   );
 };

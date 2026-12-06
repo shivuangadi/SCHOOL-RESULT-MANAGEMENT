@@ -168,7 +168,49 @@ export interface SpeakMarksParams {
   force?: boolean;
 }
 
+let activeAudioEl: HTMLAudioElement | null = null;
+let activeAudioToken = 0;
+const clientTtsBlobCache = new Map<string, string>();
+const inFlightClientTts = new Map<string, Promise<string | null>>();
+const staticAudioBlobCache = new Map<string, string>();
+const inFlightStaticAudio = new Map<string, Promise<string | null>>();
+const TTS_COOLDOWN_STORAGE_KEY = 'srms_server_tts_cooldown_until';
+
+const getServerTtsCooldownUntil = (): number => {
+  try {
+    const raw = window.sessionStorage.getItem(TTS_COOLDOWN_STORAGE_KEY);
+    return raw ? Number(raw) || 0 : 0;
+  } catch {
+    return 0;
+  }
+};
+
+const setServerTtsCooldownMs = (ms: number): void => {
+  const clamped = Math.max(60_000, Math.min(ms, 3 * 60 * 60 * 1000));
+  const until = Date.now() + clamped;
+  try {
+    window.sessionStorage.setItem(TTS_COOLDOWN_STORAGE_KEY, String(until));
+  } catch {
+    // ignore storage errors
+  }
+};
+
+const isServerTtsInCooldown = (): boolean => Date.now() < getServerTtsCooldownUntil();
+
 export const stopMarksSpeech = (): void => {
+  activeAudioToken += 1;
+  if (activeAudioEl) {
+    try {
+      activeAudioEl.pause();
+      activeAudioEl.currentTime = 0;
+      activeAudioEl.onended = null;
+      activeAudioEl.onerror = null;
+      activeAudioEl.onplay = null;
+    } catch {
+      // ignore audio stop errors
+    }
+    activeAudioEl = null;
+  }
   if (!isSpeechSynthesisSupported()) return;
   try {
     window.speechSynthesis.cancel();
@@ -280,7 +322,7 @@ export const speakMarksContext = ({
  */
 export const speakTcEditConfirmPrompt = (
   docLang: 'kn' | 'en',
-  studentName?: string
+  _studentName?: string
 ): void => {
   if (!isSpeechSynthesisSupported()) return;
 
@@ -292,20 +334,17 @@ export const speakTcEditConfirmPrompt = (
       const voices = synth.getVoices();
       const { voice, useKannadaScript } = pickBestVoice(voices, preferKannada);
 
-      const cleanName = (studentName || '').trim();
       let text: string;
       let langCode: string;
 
       if (useKannadaScript) {
         langCode = 'kn-IN';
-        text = cleanName
-          ? `${cleanName} ವಿದ್ಯಾರ್ಥಿಯ ವರ್ಗಾವಣೆ ಪ್ರಮಾಣ ಪತ್ರ ತೆರೆಯಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಇದರಲ್ಲಿರುವ ಎಲ್ಲಾ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ, ಅಗತ್ಯವಿದ್ದರೆ ಎಡಿಟ್ ಮಾಡಿ ಮತ್ತು ಮುದ್ರಿಸುವ ಮುನ್ನ ದೃಢೀಕರಿಸಿ.`
-          : 'ವರ್ಗಾವಣೆ ಪ್ರಮಾಣ ಪತ್ರ ತೆರೆಯಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಇದರಲ್ಲಿರುವ ಎಲ್ಲಾ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ, ಅಗತ್ಯವಿದ್ದರೆ ಎಡಿಟ್ ಮಾಡಿ ಮತ್ತು ಮುದ್ರಿಸುವ ಮುನ್ನ ದೃಢೀಕರಿಸಿ.';
+        text =
+          'ವರ್ಗಾವಣೆ ಪ್ರಮಾಣ ಪತ್ರ ತೆರೆಯಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಇದರಲ್ಲಿರುವ ಎಲ್ಲಾ ಮಾಹಿತಿಯನ್ನು ಪರಿಶೀಲಿಸಿ, ಅಗತ್ಯವಿದ್ದರೆ ಎಡಿಟ್ ಮಾಡಿ ಮತ್ತು ಮುದ್ರಿಸುವ ಮುನ್ನ ದೃಢೀಕರಿಸಿ.';
       } else {
         langCode = voice?.lang || 'en-IN';
-        text = cleanName
-          ? `Transfer Certificate opened for ${cleanName}. Please review and edit all details carefully, then confirm before printing.`
-          : 'Transfer Certificate opened. Please review and edit all details carefully, then confirm before printing.';
+        text =
+          'Transfer Certificate opened. Please review and edit all details carefully, then confirm before printing.';
       }
 
       synth.cancel();
@@ -383,4 +422,422 @@ export const speakAssistantText = (rawText: string, preferredLang: 'kn' | 'en' =
     runSpeak();
   }
 };
+
+export interface VoicePlaybackCallbacks {
+  onStart?: () => void;
+  onProgress?: (fraction: number) => void;
+  onEnd?: () => void;
+  onAutoplayBlocked?: () => void;
+}
+
+const GUIDE_STYLE_KN =
+  'Natural, clear, steady, warm Kannada school teacher speaking in pure Kannada at a comfortable medium conversational pace without dragging words';
+const GUIDE_STYLE_EN =
+  'Natural, clear, steady, friendly Indian English school teacher explaining step by step at a comfortable medium pace';
+
+const base64WavToObjectUrl = (base64: string, mimeType = 'audio/wav'): string => {
+  const binary = window.atob(base64);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) {
+    bytes[i] = binary.charCodeAt(i);
+  }
+  const blob = new Blob([bytes], { type: mimeType });
+  return URL.createObjectURL(blob);
+};
+
+const fetchAndCacheTtsUrl = async (text: string, style: string): Promise<string | null> => {
+  const cacheKey = `${style}|${text}`;
+  const cached = clientTtsBlobCache.get(cacheKey);
+  if (cached) return cached;
+
+  if (isServerTtsInCooldown()) {
+    return null;
+  }
+
+  const existing = inFlightClientTts.get(cacheKey);
+  if (existing) return existing;
+
+  const requestPromise = (async (): Promise<string | null> => {
+    const controller = new AbortController();
+    const timeoutId = window.setTimeout(() => controller.abort(), 14000);
+    try {
+      const res = await fetch('/api/tts', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, style, voiceName: 'Kore' }),
+        signal: controller.signal,
+      });
+      if (!res.ok) {
+        if (res.status === 429 || res.status === 503) {
+          setServerTtsCooldownMs(15 * 60 * 1000);
+        }
+        return null;
+      }
+      const data = (await res.json()) as {
+        audioBase64?: string;
+        mimeType?: string;
+        fallbackToBrowser?: boolean;
+        retryAfterMs?: number;
+      };
+      if (data.fallbackToBrowser || !data.audioBase64) {
+        if (data.fallbackToBrowser) {
+          setServerTtsCooldownMs(data.retryAfterMs || 15 * 60 * 1000);
+        }
+        return null;
+      }
+      const objectUrl = base64WavToObjectUrl(data.audioBase64, data.mimeType || 'audio/wav');
+      clientTtsBlobCache.set(cacheKey, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    } finally {
+      window.clearTimeout(timeoutId);
+    }
+  })();
+
+  inFlightClientTts.set(cacheKey, requestPromise);
+  requestPromise.finally(() => {
+    if (inFlightClientTts.get(cacheKey) === requestPromise) {
+      inFlightClientTts.delete(cacheKey);
+    }
+  });
+
+  return requestPromise;
+};
+
+const fetchAndCacheStaticAudioUrl = async (staticUrl: string): Promise<string | null> => {
+  const cached = staticAudioBlobCache.get(staticUrl);
+  if (cached) return cached;
+
+  const existing = inFlightStaticAudio.get(staticUrl);
+  if (existing) return existing;
+
+  const requestPromise = (async (): Promise<string | null> => {
+    try {
+      const res = await fetch(staticUrl, { cache: 'force-cache' });
+      if (!res.ok) return null;
+      const contentType = (res.headers.get('content-type') || '').toLowerCase();
+      if (contentType && !contentType.startsWith('audio/') && !contentType.includes('octet-stream')) {
+        return null;
+      }
+      const blob = await res.blob();
+      if (!blob || blob.size < 1000) return null;
+      const objectUrl = URL.createObjectURL(blob);
+      staticAudioBlobCache.set(staticUrl, objectUrl);
+      return objectUrl;
+    } catch {
+      return null;
+    }
+  })();
+
+  inFlightStaticAudio.set(staticUrl, requestPromise);
+  requestPromise.finally(() => {
+    if (inFlightStaticAudio.get(staticUrl) === requestPromise) {
+      inFlightStaticAudio.delete(staticUrl);
+    }
+  });
+
+  return requestPromise;
+};
+
+/** Silently pre-fetches the next tutorial slide's audio into cache (static file first, or server TTS if quota available) */
+export const prefetchGuideNarration = (
+  text: string,
+  lang: 'kn' | 'en' = 'kn',
+  staticAudioUrl?: string
+): void => {
+  if (staticAudioUrl) {
+    if (!staticAudioBlobCache.has(staticAudioUrl) && !inFlightStaticAudio.has(staticAudioUrl)) {
+      void fetchAndCacheStaticAudioUrl(staticAudioUrl);
+    }
+    return;
+  }
+  if (isServerTtsInCooldown()) return;
+  const cleanText = text.trim();
+  if (!cleanText) return;
+  const style = lang === 'kn' ? GUIDE_STYLE_KN : GUIDE_STYLE_EN;
+  const cacheKey = `${style}|${cleanText}`;
+  if (clientTtsBlobCache.has(cacheKey) || inFlightClientTts.has(cacheKey)) return;
+  void fetchAndCacheTtsUrl(cleanText, style);
+};
+
+/**
+ * Plays pre-mastered static guide audio (when provided) or natural Gemini TTS audio from /api/tts
+ * via HTMLAudioElement with real-time progress reporting.
+ * Falls back gracefully to Web Speech API if offline and no static clip is available.
+ */
+const playServerTtsWithFallback = async ({
+  text,
+  style,
+  fallbackLang,
+  fallbackRate = 0.94,
+  audioPlaybackRate = 1.0,
+  staticAudioUrl,
+  callbacks,
+}: {
+  text: string;
+  style: string;
+  fallbackLang: 'kn-IN' | 'en-IN';
+  fallbackRate?: number;
+  audioPlaybackRate?: number;
+  staticAudioUrl?: string;
+  callbacks?: VoicePlaybackCallbacks;
+}): Promise<void> => {
+  stopMarksSpeech();
+  const myToken = activeAudioToken;
+
+  const playWebSpeechFallback = () => {
+    if (myToken !== activeAudioToken) return;
+    if (!isSpeechSynthesisSupported()) {
+      callbacks?.onEnd?.();
+      return;
+    }
+
+    const synth = window.speechSynthesis;
+    const runFallback = () => {
+      if (myToken !== activeAudioToken) return;
+      try {
+        const voices = synth.getVoices();
+        const preferKn = fallbackLang === 'kn-IN';
+        const { voice } = pickBestVoice(voices, preferKn);
+        synth.cancel();
+        const utterance = new SpeechSynthesisUtterance(text);
+        utterance.lang = preferKn ? 'kn-IN' : voice?.lang || 'en-IN';
+        if (voice) utterance.voice = voice;
+        utterance.rate = fallbackRate;
+        utterance.pitch = 1.0;
+        utterance.volume = 1.0;
+
+        let started = false;
+        let ended = false;
+        let fallbackProgressInterval: number | null = null;
+        let completionGuardTimer: number | null = null;
+        const estimatedMs = Math.max(4200, Math.round((text.length * 72) / Math.max(0.75, fallbackRate)));
+
+        const cleanupTimers = () => {
+          if (fallbackProgressInterval !== null) {
+            window.clearInterval(fallbackProgressInterval);
+            fallbackProgressInterval = null;
+          }
+          if (completionGuardTimer !== null) {
+            window.clearTimeout(completionGuardTimer);
+            completionGuardTimer = null;
+          }
+        };
+
+        const finishOnce = () => {
+          if (ended) return;
+          ended = true;
+          cleanupTimers();
+          if (myToken === activeAudioToken) {
+            callbacks?.onProgress?.(1);
+            callbacks?.onEnd?.();
+          }
+        };
+
+        const beginProgressLoop = () => {
+          if (started) return;
+          started = true;
+          const t0 = Date.now();
+          if (myToken === activeAudioToken) {
+            callbacks?.onStart?.();
+            callbacks?.onProgress?.(0.05);
+            fallbackProgressInterval = window.setInterval(() => {
+              if (myToken !== activeAudioToken) {
+                cleanupTimers();
+                return;
+              }
+              const frac = Math.min(0.95, (Date.now() - t0) / estimatedMs);
+              callbacks?.onProgress?.(frac);
+            }, 120);
+            completionGuardTimer = window.setTimeout(() => {
+              if (!ended && myToken === activeAudioToken) {
+                finishOnce();
+              }
+            }, estimatedMs + 6000);
+          }
+        };
+
+        utterance.onstart = beginProgressLoop;
+        utterance.onend = finishOnce;
+        utterance.onerror = () => {
+          if (!started && myToken === activeAudioToken) {
+            callbacks?.onAutoplayBlocked?.();
+          }
+          finishOnce();
+        };
+        synth.speak(utterance);
+
+        // Some mobile/desktop browsers speak without firing onstart promptly — start progress smoothly if needed
+        window.setTimeout(() => {
+          if (!started && !ended && myToken === activeAudioToken && synth.speaking) {
+            beginProgressLoop();
+          }
+        }, 450);
+      } catch {
+        callbacks?.onAutoplayBlocked?.();
+        callbacks?.onEnd?.();
+      }
+    };
+
+    if (synth.getVoices().length === 0) {
+      let called = false;
+      const onVoices = () => {
+        if (called) return;
+        called = true;
+        synth.removeEventListener?.('voiceschanged', onVoices);
+        runFallback();
+      };
+      synth.addEventListener?.('voiceschanged', onVoices);
+      setTimeout(() => {
+        if (!called) {
+          called = true;
+          synth.removeEventListener?.('voiceschanged', onVoices);
+          runFallback();
+        }
+      }, 300);
+    } else {
+      runFallback();
+    }
+  };
+
+  try {
+    let audioSrc: string | null = null;
+    if (staticAudioUrl) {
+      audioSrc = (await fetchAndCacheStaticAudioUrl(staticAudioUrl)) || staticAudioUrl;
+    }
+    if (!audioSrc) {
+      audioSrc = await fetchAndCacheTtsUrl(text, style);
+    }
+    if (myToken !== activeAudioToken) return;
+    if (!audioSrc) {
+      playWebSpeechFallback();
+      return;
+    }
+
+    const audio = new Audio(audioSrc);
+    audio.playbackRate = audioPlaybackRate;
+    activeAudioEl = audio;
+
+    let ended = false;
+    const finishOnce = () => {
+      if (ended) return;
+      ended = true;
+      audio.ontimeupdate = null;
+      if (activeAudioEl === audio) {
+        activeAudioEl = null;
+      }
+      if (myToken === activeAudioToken) {
+        callbacks?.onProgress?.(1);
+        callbacks?.onEnd?.();
+      }
+    };
+
+    audio.onplay = () => {
+      if (myToken === activeAudioToken) {
+        callbacks?.onStart?.();
+        callbacks?.onProgress?.(0.02);
+      }
+    };
+    audio.ontimeupdate = () => {
+      if (myToken !== activeAudioToken) return;
+      if (audio.duration && Number.isFinite(audio.duration) && audio.duration > 0) {
+        callbacks?.onProgress?.(Math.min(0.99, audio.currentTime / audio.duration));
+      }
+    };
+    audio.onended = finishOnce;
+    audio.onerror = () => {
+      audio.ontimeupdate = null;
+      if (activeAudioEl === audio) {
+        activeAudioEl = null;
+      }
+      playWebSpeechFallback();
+    };
+
+    const playPromise = audio.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      await playPromise.catch(() => {
+        audio.ontimeupdate = null;
+        if (activeAudioEl === audio) {
+          activeAudioEl = null;
+        }
+        if (myToken === activeAudioToken) {
+          callbacks?.onAutoplayBlocked?.();
+        }
+      });
+    }
+  } catch {
+    playWebSpeechFallback();
+  }
+};
+
+/**
+ * Speaks the app launch welcome greeting ("Welcome to School Result Management System.
+ * ಶಾಲಾ ಫಲಿತಾಂಶ ನಿರ್ವಹಣಾ ವ್ಯವಸ್ಥೆಗೆ ಸುಸ್ವಾಗತ.") completely and clearly,
+ * notifying onStart, onProgress, and onEnd so the splash stays visible until finished.
+ */
+export const speakAppWelcomeGreeting = (callbacks?: VoicePlaybackCallbacks): void => {
+  void playServerTtsWithFallback({
+    text: 'Welcome to School Result Management System. ಶಾಲಾ ಫಲಿತಾಂಶ ನಿರ್ವಹಣಾ ವ್ಯವಸ್ಥೆಗೆ ಸುಸ್ವಾಗತ.',
+    style:
+      'Calm, warm, respectful, and crystal-clear welcoming Indian school teacher voice at a gentle relaxed pace',
+    fallbackLang: 'kn-IN',
+    fallbackRate: 0.85,
+    audioPlaybackRate: 0.96,
+    staticAudioUrl: '/audio/guides/welcome_bilingual.mp3',
+    callbacks,
+  });
+};
+
+/**
+ * Speaks clear voice advice after a student's TC is issued, reminding the teacher
+ * to delete that student from Student Database (safely preserved in Dropbox).
+ */
+export const speakTcIssuedDeleteStudentAdvice = (
+  docLang: 'kn' | 'en' = 'kn',
+  callbacks?: VoicePlaybackCallbacks
+): void => {
+  const isKn = docLang === 'kn';
+  void playServerTtsWithFallback({
+    text: isKn
+      ? 'ವರ್ಗಾವಣೆ ಪ್ರಮಾಣ ಪತ್ರ ನೀಡಲಾಗಿದೆ. ದಯವಿಟ್ಟು ಈ ವಿದ್ಯಾರ್ಥಿಯ ಹೆಸರನ್ನು ವಿದ್ಯಾರ್ಥಿ ಡಾಟಾಬೇಸ್‌ನಿಂದ ಡಿಲೀಟ್ ಮಾಡಿ. ಇದರಿಂದ ಶಾಲೆಯ ದಾಖಲಾತಿ ಮತ್ತು ಸಿ ಸಿ ಇ ಪಟ್ಟಿ ಸರಿಯಾಗಿರುತ್ತದೆ, ಹಾಗೂ ವಿದ್ಯಾರ್ಥಿಯ ದಾಖಲೆ ಡ್ರಾಪ್‌ಬಾಕ್ಸ್‌ನಲ್ಲಿ ಸುರಕ್ಷಿತವಾಗಿರುತ್ತದೆ.'
+      : 'Transfer Certificate has been issued. Please delete this student from the Student Database so your active class register stays accurate. The student record will remain safely saved in the Student Dropbox.',
+    style: isKn ? GUIDE_STYLE_KN : GUIDE_STYLE_EN,
+    fallbackLang: isKn ? 'kn-IN' : 'en-IN',
+    fallbackRate: 0.94,
+    audioPlaybackRate: 1.0,
+    staticAudioUrl: isKn
+      ? '/audio/guides/tc_delete_advice_kn.mp3'
+      : '/audio/guides/tc_delete_advice_en.mp3',
+    callbacks,
+  });
+};
+
+/**
+ * Speaks step-by-step tutorial narration clearly in Kannada (or English if selected)
+ * at a consistent voice and medium pace synchronized directly to slide animations.
+ */
+export const speakSlowGuideNarration = (
+  text: string,
+  lang: 'kn' | 'en' = 'kn',
+  callbacks?: VoicePlaybackCallbacks,
+  staticAudioUrl?: string
+): void => {
+  const cleanText = text.trim();
+  if (!cleanText) {
+    callbacks?.onEnd?.();
+    return;
+  }
+
+  void playServerTtsWithFallback({
+    text: cleanText,
+    style: lang === 'kn' ? GUIDE_STYLE_KN : GUIDE_STYLE_EN,
+    fallbackLang: lang === 'kn' ? 'kn-IN' : 'en-IN',
+    fallbackRate: 0.95,
+    audioPlaybackRate: 1.02,
+    staticAudioUrl,
+    callbacks,
+  });
+};
+
 

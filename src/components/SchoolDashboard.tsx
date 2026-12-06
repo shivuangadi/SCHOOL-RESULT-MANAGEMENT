@@ -23,7 +23,8 @@ import { StudentListDetailsModal } from './StudentListDetailsModal';
 import { SubjectStructureModal } from './SubjectStructureModal';
 import { BackupRestoreModal } from './BackupRestoreModal';
 import { CoverPageDesignerModal } from './CoverPageDesignerModal';
-import { loadSchoolStudents, subscribeSchoolStudents } from '../utils/studentStore';
+import { loadSchoolStudents, subscribeSchoolStudents, getClassesFromRange } from '../utils/studentStore';
+import { useBackButtonHandler } from '../utils/mobileBackNav';
 import {
   Database,
   School,
@@ -89,6 +90,22 @@ export const ACADEMIC_YEARS: string[] = (() => {
 const ALL_CLASSES: StudentClass[] = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10'];
 const ALL_DIVISIONS: StudentDivision[] = ['A', 'B', 'C', 'D'];
 
+const normalizeSchoolRangeOption = (rawRange?: string): string => {
+  const classes = getClassesFromRange(rawRange || '1 ರಿಂದ 8 ನೇ ತರಗತಿ');
+  const first = classes[0] || '1';
+  const last = classes[classes.length - 1] || '8';
+  const canonical = `${first} ರಿಂದ ${last} ನೇ ತರಗತಿ`;
+  const validOptions = [
+    '1 ರಿಂದ 5 ನೇ ತರಗತಿ',
+    '1 ರಿಂದ 7 ನೇ ತರಗತಿ',
+    '1 ರಿಂದ 8 ನೇ ತರಗತಿ',
+    '1 ರಿಂದ 10 ನೇ ತರಗತಿ',
+    '6 ರಿಂದ 10 ನೇ ತರಗತಿ',
+    '8 ರಿಂದ 10 ನೇ ತರಗತಿ',
+  ];
+  return validOptions.includes(canonical) ? canonical : '1 ರಿಂದ 8 ನೇ ತರಗತಿ';
+};
+
 export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
   onOpenPaymentModal,
   overrideSchoolRecord,
@@ -97,7 +114,13 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
   isDemoMode = false,
 }) => {
   const { schoolRecord: authSchoolRecord, updateSchoolRecord, isAdmin } = useAuth();
-  const schoolRecord = overrideSchoolRecord || authSchoolRecord;
+  const [localProfileOverrides, setLocalProfileOverrides] = useState<Partial<SchoolRecord>>({});
+  const baseSchoolRecord = overrideSchoolRecord || authSchoolRecord;
+  const schoolRecord = baseSchoolRecord ? { ...baseSchoolRecord, ...localProfileOverrides } : null;
+  const configuredClasses = React.useMemo(
+    () => getClassesFromRange(schoolRecord?.schoolRange),
+    [schoolRecord?.schoolRange]
+  );
   const { lang } = useLanguage();
   const isDemo = isDemoMode || overrideSchoolRecord?.diseCode === '29010100101' || schoolRecord?.diseCode === '29010100101';
   const [isPaaKeyPromptOpen, setIsPaaKeyPromptOpen] = useState(false);
@@ -183,13 +206,53 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
     students: [],
   });
 
+  // Mobile PWA Back-button handlers for Dashboard dropdowns, modals & sub-views
+  useBackButtonHandler(openDropdownMenu !== null, () => setOpenDropdownMenu(null), 75);
+  useBackButtonHandler(isPaaKeyPromptOpen, () => setIsPaaKeyPromptOpen(false), 68);
+  useBackButtonHandler(
+    studentDetailsModalState.isOpen,
+    () => setStudentDetailsModalState((prev) => ({ ...prev, isOpen: false })),
+    68
+  );
+  useBackButtonHandler(
+    isSubjectStructureModalOpen,
+    () => {
+      setIsSubjectStructureModalOpen(false);
+      if (activeCategory === 'subjectStructure') return false;
+    },
+    65
+  );
+  useBackButtonHandler(
+    isCoverPageModalOpen,
+    () => {
+      setIsCoverPageModalOpen(false);
+      if (activeCategory === 'coverPageDesigner') return false;
+    },
+    65
+  );
+  useBackButtonHandler(isPromotionModalOpen, () => setIsPromotionModalOpen(false), 65);
+  useBackButtonHandler(isTcModalOpen, () => setIsTcModalOpen(false), 65);
+  useBackButtonHandler(isStudyCertModalOpen, () => setIsStudyCertModalOpen(false), 65);
+  useBackButtonHandler(isSatsGradeUploadModalOpen, () => setIsSatsGradeUploadModalOpen(false), 65);
+  useBackButtonHandler(isCasteBirthModalOpen, () => setIsCasteBirthModalOpen(false), 65);
+  useBackButtonHandler(isProgressCardModalOpen, () => setIsProgressCardModalOpen(false), 65);
+  useBackButtonHandler(isMarksCardModalOpen, () => setIsMarksCardModalOpen(false), 65);
+  useBackButtonHandler(isConsolidationModalOpen, () => setIsConsolidationModalOpen(false), 65);
+  useBackButtonHandler(isCceConsolidatedModalOpen, () => setIsCceConsolidatedModalOpen(false), 65);
+  useBackButtonHandler(isCceMarathiUrduModalOpen, () => setIsCceMarathiUrduModalOpen(false), 65);
+  useBackButtonHandler(isPrimaryCceReportsOpen, () => setIsPrimaryCceReportsOpen(false), 65);
+  useBackButtonHandler(isHigherPrimaryReportsOpen, () => setIsHigherPrimaryReportsOpen(false), 65);
+  useBackButtonHandler(isDropboxOpen, () => setIsDropboxOpen(false), 65);
+  useBackButtonHandler(isBackupRestoreOpen, () => setIsBackupRestoreOpen(false), 65);
+  useBackButtonHandler(activeSubView !== 'overview', () => setActiveSubView('overview'), 30);
+
   // School Profile editing state
   const [profileForm, setProfileForm] = useState({
     schoolName: schoolRecord?.schoolName || '',
     headmasterName: schoolRecord?.headmasterName || '',
     mobile: schoolRecord?.mobile || '',
     email: schoolRecord?.email || '',
-    schoolRange: schoolRecord?.schoolRange || '1 ರಿಂದ 8 ನೇ ತರಗತಿ',
+    schoolRange: normalizeSchoolRangeOption(schoolRecord?.schoolRange),
     crcCluster: schoolRecord?.crcCluster || schoolRecord?.cluster || 'ಸದಲಗಾ',
     district: schoolRecord?.district || 'ಬೆಳಗಾವಿ',
     taluk: schoolRecord?.taluk || 'ಬೆಳಗಾವಿ ಗ್ರಾಮೀಣ',
@@ -198,7 +261,9 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
   });
 
   // Class Teacher assignment state
-  const [teacherAssignClass, setTeacherAssignClass] = useState<StudentClass>('1');
+  const [teacherAssignClass, setTeacherAssignClass] = useState<StudentClass>(
+    configuredClasses[0] || '1'
+  );
   const [teacherAssignDiv, setTeacherAssignDiv] = useState<StudentDivision>('A');
   const [teacherNameInput, setTeacherNameInput] = useState('');
   const [profileSuccessMsg, setProfileSuccessMsg] = useState<string | null>(null);
@@ -207,23 +272,30 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
   const schoolId = schoolRecord?.schoolId || schoolRecord?.diseCode || 'school';
   const diseCode = schoolRecord?.diseCode || '';
 
-  // Synchronize profile form when schoolRecord loads
+  // Keep Class Teacher dropdown selected class within configured range
   useEffect(() => {
-    if (schoolRecord) {
+    if (configuredClasses.length > 0 && !configuredClasses.includes(teacherAssignClass)) {
+      setTeacherAssignClass(configuredClasses[0]);
+    }
+  }, [configuredClasses, teacherAssignClass]);
+
+  // Synchronize profile form when base schoolRecord loads
+  useEffect(() => {
+    if (baseSchoolRecord) {
       setProfileForm({
-        schoolName: schoolRecord.schoolName || '',
-        headmasterName: schoolRecord.headmasterName || '',
-        mobile: schoolRecord.mobile || '',
-        email: schoolRecord.email || '',
-        schoolRange: schoolRecord.schoolRange || '1 ರಿಂದ 8 ನೇ ತರಗತಿ',
-        crcCluster: schoolRecord.crcCluster || schoolRecord.cluster || 'ಸದಲಗಾ',
-        district: schoolRecord.district || 'ಬೆಳಗಾವಿ',
-        taluk: schoolRecord.taluk || 'ಬೆಳಗಾವಿ ಗ್ರಾಮೀಣ',
-        schoolMedium: schoolRecord.schoolMedium || 'Kannada',
-        schoolType: schoolRecord.schoolType || 'Government',
+        schoolName: baseSchoolRecord.schoolName || '',
+        headmasterName: baseSchoolRecord.headmasterName || '',
+        mobile: baseSchoolRecord.mobile || '',
+        email: baseSchoolRecord.email || '',
+        schoolRange: normalizeSchoolRangeOption(baseSchoolRecord.schoolRange),
+        crcCluster: baseSchoolRecord.crcCluster || baseSchoolRecord.cluster || 'ಸದಲಗಾ',
+        district: baseSchoolRecord.district || 'ಬೆಳಗಾವಿ',
+        taluk: baseSchoolRecord.taluk || 'ಬೆಳಗಾವಿ ಗ್ರಾಮೀಣ',
+        schoolMedium: baseSchoolRecord.schoolMedium || 'Kannada',
+        schoolType: baseSchoolRecord.schoolType || 'Government',
       });
     }
-  }, [schoolRecord]);
+  }, [baseSchoolRecord]);
 
   // Load students for active academic year
   useEffect(() => {
@@ -256,21 +328,23 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
     if (e) e.preventDefault();
     setIsSavingProfile(true);
     try {
-      if (updateSchoolRecord) {
-        await updateSchoolRecord({
-          schoolName: profileForm.schoolName.trim(),
-          headmasterName: profileForm.headmasterName.trim(),
-          mobile: profileForm.mobile.trim(),
-          email: profileForm.email.trim(),
-          schoolRange: profileForm.schoolRange.trim(),
-          crcCluster: profileForm.crcCluster.trim(),
-          cluster: profileForm.crcCluster.trim(),
-          district: profileForm.district.trim(),
-          taluk: profileForm.taluk.trim(),
-          schoolMedium: profileForm.schoolMedium as SchoolMedium,
-          schoolType: profileForm.schoolType as any,
-          academicYear: currentAcademicYear,
-        });
+      const updatesPayload: Partial<SchoolRecord> = {
+        schoolName: profileForm.schoolName.trim(),
+        headmasterName: profileForm.headmasterName.trim(),
+        mobile: profileForm.mobile.trim(),
+        email: profileForm.email.trim(),
+        schoolRange: profileForm.schoolRange.trim(),
+        crcCluster: profileForm.crcCluster.trim(),
+        cluster: profileForm.crcCluster.trim(),
+        district: profileForm.district.trim(),
+        taluk: profileForm.taluk.trim(),
+        schoolMedium: profileForm.schoolMedium as SchoolMedium,
+        schoolType: profileForm.schoolType as any,
+        academicYear: currentAcademicYear,
+      };
+      setLocalProfileOverrides((prev) => ({ ...prev, ...updatesPayload }));
+      if (updateSchoolRecord && !overrideSchoolRecord) {
+        await updateSchoolRecord(updatesPayload);
       }
       setProfileSuccessMsg('✓ ಶಾಲಾ ವಿವರಗಳು ಯಶಸ್ವಿಯಾಗಿ ಸರ್ವರ್‌ನಲ್ಲಿ ನವೀಕರಿಸಲಾಗಿದೆ! (Profile Saved Successfully)');
       setTimeout(() => setProfileSuccessMsg(null), 4000);
@@ -1085,7 +1159,7 @@ export const SchoolDashboard: React.FC<SchoolDashboardProps> = ({
                   onChange={(e) => setTeacherAssignClass(e.target.value as StudentClass)}
                   className="w-full px-3 py-2 bg-white border border-indigo-300 rounded-xl font-black text-slate-900 focus:outline-none cursor-pointer"
                 >
-                  {ALL_CLASSES.map((cls) => (
+                  {configuredClasses.map((cls) => (
                     <option key={cls} value={cls}>
                       {cls} ನೇ ತರಗತಿ (Class {cls})
                     </option>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useAuth } from '../context/AuthContext';
 import { useLanguage } from '../context/LanguageContext';
+import { useBackButtonHandler } from '../utils/mobileBackNav';
 import { AngadiPhoto } from './AngadiPhoto';
 import {
   Languages,
@@ -20,6 +21,7 @@ import {
   X,
   Layers,
   FileText,
+  Bot,
 } from 'lucide-react';
 import { PWAInstallButton } from './PWAInstallButton';
 import { SyncStatusDashboard } from './SyncStatusDashboard';
@@ -42,6 +44,8 @@ interface HeaderProps {
   onOpenRenewalModal?: () => void;
   activeNavTab?: NavCategory;
   onSelectNavTab?: (tab: NavCategory) => void;
+  onOpenAiAssistant?: () => void;
+  isAiAssistantOpen?: boolean;
 }
 
 export const Header: React.FC<HeaderProps> = ({
@@ -53,10 +57,13 @@ export const Header: React.FC<HeaderProps> = ({
   onOpenRenewalModal,
   activeNavTab = 'home',
   onSelectNavTab,
+  onOpenAiAssistant,
+  isAiAssistantOpen = false,
 }) => {
   const { currentUser, schoolRecord, logout } = useAuth();
   const { lang, setLang } = useLanguage();
   const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+  useBackButtonHandler(isMobileMenuOpen, () => setIsMobileMenuOpen(false), 110);
 
   const isUserLoggedIn = Boolean(currentUser);
   const displaySchool =
@@ -204,6 +211,28 @@ export const Header: React.FC<HeaderProps> = ({
             {/* Live Sync Status Badge (Only when school session or demo active) */}
             {(isUserLoggedIn || isDemoActive) && (
               <SyncStatusDashboard variant="badge" />
+            )}
+
+            {/* AI Assistant Quick Icon in Top Banner (Always visible across Login, Demo & School Portal) */}
+            {onOpenAiAssistant && (
+              <button
+                type="button"
+                onClick={onOpenAiAssistant}
+                className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-black transition shadow-sm cursor-pointer border ${
+                  isAiAssistantOpen
+                    ? 'bg-amber-300 text-slate-950 border-white ring-2 ring-amber-300/80'
+                    : 'bg-gradient-to-r from-amber-400 to-yellow-300 hover:from-amber-300 hover:to-yellow-200 text-slate-950 border-amber-200/80'
+                }`}
+                title={isKn ? 'AI ಸಹಾಯಕ ತೆರೆಯಿರಿ (AI Assistant)' : 'Open AI Assistant (AI ಸಹಾಯಕ)'}
+                aria-label={isKn ? 'AI ಸಹಾಯಕ' : 'AI Assistant'}
+              >
+                <span className="relative flex items-center justify-center">
+                  <Bot className="w-4 h-4 text-blue-950 shrink-0" />
+                  <Sparkles className="w-2.5 h-2.5 text-indigo-800 absolute -top-1 -right-1" />
+                </span>
+                <span className="hidden sm:inline">{isKn ? 'AI ಸಹಾಯಕ' : 'AI Assistant'}</span>
+                <span className="sm:hidden">AI</span>
+              </button>
             )}
 
             {/* Language Switch Button (Actually Works & Toggles App) */}
@@ -371,6 +400,23 @@ export const Header: React.FC<HeaderProps> = ({
                 <FileText className="w-3.5 h-3.5 shrink-0 text-amber-300" />
                 <span>ಮುಖಪುಟ ವಿನ್ಯಾಸಕ (Cover Page)</span>
               </button>
+
+              {/* [ AI Assistant / AI ಸಹಾಯಕ ] */}
+              {onOpenAiAssistant && (
+                <button
+                  type="button"
+                  onClick={onOpenAiAssistant}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer ${
+                    isAiAssistantOpen
+                      ? 'bg-amber-400 text-slate-950 shadow-md ring-2 ring-amber-300'
+                      : 'bg-gradient-to-r from-cyan-500/25 to-indigo-500/25 text-cyan-200 hover:bg-cyan-500/35 hover:text-white border border-cyan-400/50'
+                  }`}
+                  title={isKn ? 'AI ಸಹಾಯಕ ತೆರೆಯಿರಿ (AI Assistant)' : 'Open AI Assistant (AI ಸಹಾಯಕ)'}
+                >
+                  <Bot className="w-3.5 h-3.5 shrink-0 text-amber-300" />
+                  <span>{isKn ? 'AI ಸಹಾಯಕ (AI Help)' : 'AI Assistant (AI ಸಹಾಯಕ)'}</span>
+                </button>
+              )}
             </nav>
 
             {/* [ Logout ] */}
@@ -501,7 +547,26 @@ export const Header: React.FC<HeaderProps> = ({
               <span>ಮುಖಪುಟ ವಿನ್ಯಾಸಕ (Cover Page Designer)</span>
             </button>
 
-            {/* 8. Logout */}
+            {/* 8. AI Assistant */}
+            {onOpenAiAssistant && (
+              <button
+                type="button"
+                onClick={() => {
+                  setIsMobileMenuOpen(false);
+                  onOpenAiAssistant();
+                }}
+                className={`w-full text-left px-3.5 py-2.5 rounded-xl text-xs font-black flex items-center gap-2.5 transition cursor-pointer ${
+                  isAiAssistantOpen
+                    ? 'bg-amber-400 text-slate-950 font-black'
+                    : 'text-cyan-200 hover:bg-blue-800'
+                }`}
+              >
+                <Bot className="w-4 h-4 text-amber-300" />
+                <span>{isKn ? 'AI ಸಹಾಯಕ (AI Assistant)' : 'AI Assistant (AI ಸಹಾಯಕ)'}</span>
+              </button>
+            )}
+
+            {/* 9. Logout */}
             <div className="pt-1 border-t border-blue-800/80 mt-1">
               <button
                 type="button"

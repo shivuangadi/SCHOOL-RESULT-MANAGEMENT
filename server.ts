@@ -1,5 +1,7 @@
 import 'dotenv/config';
 import express, { type Request, type Response } from 'express';
+import fs from 'node:fs';
+import crypto from 'node:crypto';
 import path from 'path';
 import { fileURLToPath } from 'url';
 import { GoogleGenAI, ThinkingLevel } from '@google/genai';
@@ -40,7 +42,10 @@ Your job is to help Headmasters, Class Teachers, and School Staff use every part
    - Open "Student Database (ವಿದ್ಯಾರ್ಥಿ ಡಾಟಾಬೇಸ್)" from Home or Header.
    - Adding Students:
      * Individual Entry: Click "Add Student (ವಿದ್ಯಾರ್ಥಿ ಸೇರಿಸಿ)" and enter SATS No, PEN No, Admission No, Student Name (English & Kannada), Father Name, Mother Name, Date of Birth, Gender, Caste, Sub-Caste, Category (GM/SC/ST/Cat-1/2A/2B/3A/3B), Religion, Mother Tongue, Aadhaar No, Mobile No, Address, Class, Division, CWSN status, and Student Photo.
-     * Bulk SATS Excel Upload: Download/use the SATS Excel file and upload it directly to import all students in seconds. Re-importing Excel preserves existing student photos!
+     * Bulk SATS Excel Upload: Click "Sample SATS Template" to download the sample Excel format, or use your SATS portal Excel file (.xlsx / .xls / .csv), then click the green "IMPORT EXCEL / JSON (SATS)" button, review the student count in the Import Preview dialog, and click "Confirm Import". Re-importing Excel preserves existing student photos!
+     * Built-in Animated Video & Screenshot Guide for Excel Upload: An interactive 5-step Animated Video Walkthrough (with Kannada/English voice narration) and Step-by-Step Visual Screenshot Guide is built right inside Student Database ("Excel ಅಪ್‌ಲೋಡ್ ವೀಡಿಯೊ ಮಾರ್ಗದರ್ಶಿ" button) AND right inside this AI Assistant (tell the user they can click the "Excel ಅಪ್‌ಲೋಡ್ ಅನಿಮೇಟೆಡ್ ವೀಡಿಯೊ & ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ನೋಡಿ" button directly below your answer!).
+     * UDISE+ / SATS–UDISE Reconciliation (SATS–UDISE ಹೊಂದಾಣಿಕೆ): Click the cyan "SATS–UDISE ಹೊಂದಾಣಿಕೆ (Reconcile SATS & DOB)" button in Student Database and upload your UDISE+ or SATS Excel sheet (.xlsx / .xls / .csv). It automatically matches existing students by Name, Father's Name & Class without creating duplicates, shows Updates Ready / In Sync / Conflicts / New summary, and updates missing SATS No, PEN No, and DOB safely in one click ("Accept All & Apply") while preserving photos and marks.
+     * Built-in Animated Video & Screenshot Guide for UDISE+ Reconciliation: A 5-step Animated Video & Visual Screenshot Guide with synced Kannada narration is available right next to the reconciliation button ("UDISE+ ಹೊಂದಾಣಿಕೆ ವೀಡಿಯೊ") in Student Database AND inside this AI Assistant (tell the user they can click the "UDISE+ ಹೊಂದಾಣಿಕೆ ಅನಿಮೇಟೆಡ್ ವೀಡಿಯೊ & ಸ್ಕ್ರೀನ್‌ಶಾಟ್ ನೋಡಿ" button directly below your answer!).
    - Automatic Alphabetical Arrangement: Just like SATS, students are automatically sorted alphabetically in every class, in the database, and during subject-wise marks entry. Newly added students automatically move to their alphabetical position.
    - Kannada Name Translation: Built-in Kannada transliteration/translation works in the Student Database to convert student names to Kannada cleanly.
    - Student Photos: Upload a passport-size photo in Add/Edit Student. Photos are compressed and saved persistently in the database so they appear across devices in Student Database, Study Certificate, Caste & Birth Certificate, Annual Marks Card, and Progress Card.
@@ -80,6 +85,7 @@ Your job is to help Headmasters, Class Teachers, and School Staff use every part
      * Automatically displays centered semi-transparent Karnataka Government logo watermark (Kannada emblem for Kannada TC, English emblem for English TC).
      * Item 6 shows both SATS Number and PEN Number in the same cell.
      * Supports Duplicate TC stamp, already-issued warning, Save Draft, A4 & Legal paper sizes, and "Confirm & Print (ದೃಢೀಕರಿಸಿ & ಮುದ್ರಣ)" preview with Print & PDF download.
+     * Post-TC Student Deletion Advice & Video Guide: After issuing or printing a TC, the app speaks a Kannada voice reminder advising the teacher to delete that student from Student Database (the record is safely saved inside Student Dropbox and can be restored anytime, keeping active class counts and CCE registers accurate). A 5-step Animated Video & Visual Screenshot Guide ("TC ನಂತರ ಡಿಲೀಟ್ ವೀಡಿಯೊ") is built right inside the TC modal, Student Database toolbar, and this AI Assistant!
    - Study Certificate (ವ್ಯಾಸಂಗ ದೃಢೀಕರಣ ಪತ್ರ):
      * Dynamic academic year, student photo box, editable fields, Kannada/English support, Print & PDF.
    - School Enrollment, Caste & Date of Birth Certificate (ಶಾಲಾ ದಾಖಲಾತಿ, ಜಾತಿ ಹಾಗೂ ಜನ್ಮ ದಿನಾಂಕ ದೃಢೀಕರಣ ಪತ್ರ):
@@ -135,6 +141,81 @@ const getAiClient = (): GoogleGenAI | null => {
       },
     },
   });
+};
+
+// Module-scope TTS client using v1beta as required by gemini-3.8-flash-lite-tts
+const ttsAi = process.env.GEMINI_API_KEY?.trim()
+  ? new GoogleGenAI({
+      apiKey: process.env.GEMINI_API_KEY.trim(),
+      apiVersion: 'v1beta',
+      httpOptions: {
+        headers: {
+          'User-Agent': 'aistudio-build',
+        },
+      },
+    })
+  : null;
+
+const ttsAudioCache = new Map<string, string>();
+const MAX_TTS_CACHE_ITEMS = 80;
+const TTS_DISK_CACHE_DIR = path.resolve(__dirname, '.tts-cache');
+const TTS_MODELS = ['gemini-3.8-flash-lite-tts', 'gemini-3.8-flash-tts'] as const;
+const ttsModelBlockedUntil = new Map<string, number>();
+const inFlightServerTts = new Map<
+  string,
+  Promise<{ audioBase64?: string; fallbackToBrowser?: boolean; retryAfterMs?: number }>
+>();
+
+try {
+  fs.mkdirSync(TTS_DISK_CACHE_DIR, { recursive: true });
+} catch {
+  // ignore if filesystem is read-only; in-memory cache still works
+}
+
+const hashCacheKey = (key: string): string =>
+  crypto.createHash('sha256').update(key).digest('hex');
+
+const readDiskTtsCache = (cacheKey: string): string | null => {
+  try {
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hashCacheKey(cacheKey)}.wav`);
+    if (fs.existsSync(filePath)) {
+      const buf = fs.readFileSync(filePath);
+      if (buf.length > 44) {
+        return buf.toString('base64');
+      }
+    }
+  } catch {
+    // ignore disk read errors
+  }
+  return null;
+};
+
+const writeDiskTtsCache = (cacheKey: string, base64Audio: string): void => {
+  try {
+    const filePath = path.join(TTS_DISK_CACHE_DIR, `${hashCacheKey(cacheKey)}.wav`);
+    fs.writeFileSync(filePath, Buffer.from(base64Audio, 'base64'));
+  } catch {
+    // ignore disk write errors
+  }
+};
+
+const isQuotaExceededError = (err: unknown): boolean => {
+  const errObj = err as { status?: number; code?: number; message?: string };
+  if (errObj?.status === 429 || errObj?.code === 429) return true;
+  const msg = String(errObj?.message || '');
+  return msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED') || msg.includes('quota');
+};
+
+const parseRetryDelayMs = (err: unknown): number => {
+  const msg = String((err as { message?: string })?.message || '');
+  const retryMatch = msg.match(/"retryDelay"\s*:\s*"(\d+)s"/i);
+  if (retryMatch) {
+    const sec = parseInt(retryMatch[1], 10);
+    if (Number.isFinite(sec) && sec > 0) {
+      return Math.min(sec * 1000, 6 * 60 * 60 * 1000);
+    }
+  }
+  return 30 * 60 * 1000; // Default 30 min cooldown on 429
 };
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -248,9 +329,194 @@ app.post('/api/assistant/chat', async (req: Request, res: Response) => {
   }
 });
 
+app.post('/api/tts', async (req: Request, res: Response) => {
+  try {
+    const body = req.body as {
+      text?: string;
+      style?: string;
+      voiceName?: string;
+    };
+
+    const text = typeof body?.text === 'string' ? body.text.trim().slice(0, 600) : '';
+    if (!text) {
+      res.status(400).json({ error: 'Text is required for speech generation.' });
+      return;
+    }
+
+    const style =
+      typeof body?.style === 'string' && body.style.trim()
+        ? body.style.trim().slice(0, 180)
+        : 'Natural, clear, steady narrator';
+    const voiceName =
+      typeof body?.voiceName === 'string' &&
+      ['Puck', 'Charon', 'Kore', 'Fenrir', 'Zephyr'].includes(body.voiceName)
+        ? body.voiceName
+        : 'Kore';
+
+    const cacheKey = `${voiceName}|${style}|${text}`;
+
+    // 1. Check in-memory cache first
+    const cachedBase64 = ttsAudioCache.get(cacheKey);
+    if (cachedBase64) {
+      res.json({ audioBase64: cachedBase64, mimeType: 'audio/wav' });
+      return;
+    }
+
+    // 2. Check persistent disk cache (survives restarts, saves daily quota)
+    const diskBase64 = readDiskTtsCache(cacheKey);
+    if (diskBase64) {
+      if (ttsAudioCache.size >= MAX_TTS_CACHE_ITEMS) {
+        const oldestKey = ttsAudioCache.keys().next().value;
+        if (oldestKey) ttsAudioCache.delete(oldestKey);
+      }
+      ttsAudioCache.set(cacheKey, diskBase64);
+      res.json({ audioBase64: diskBase64, mimeType: 'audio/wav' });
+      return;
+    }
+
+    const activeTtsAi =
+      ttsAi ||
+      (process.env.GEMINI_API_KEY?.trim()
+        ? new GoogleGenAI({
+            apiKey: process.env.GEMINI_API_KEY.trim(),
+            apiVersion: 'v1beta',
+            httpOptions: {
+              headers: {
+                'User-Agent': 'aistudio-build',
+              },
+            },
+          })
+        : null);
+
+    if (!activeTtsAi) {
+      res.json({ fallbackToBrowser: true, retryAfterMs: 300_000, reason: 'no_api_key' });
+      return;
+    }
+
+    // 3. Deduplicate concurrent identical TTS requests so quota is never burned twice
+    let pendingPromise = inFlightServerTts.get(cacheKey);
+    if (!pendingPromise) {
+      pendingPromise = (async () => {
+        const now = Date.now();
+        let minRetryAfterMs = 15 * 60 * 1000;
+
+        for (const modelName of TTS_MODELS) {
+          const blockedUntil = ttsModelBlockedUntil.get(modelName) || 0;
+          if (now < blockedUntil) {
+            minRetryAfterMs = Math.min(minRetryAfterMs, blockedUntil - now);
+            continue;
+          }
+
+          for (let attempt = 0; attempt < 2; attempt++) {
+            try {
+              const response = await activeTtsAi.models.generateContent({
+                model: modelName,
+                contents: [
+                  {
+                    role: 'user',
+                    parts: [
+                      {
+                        text,
+                        speechMetadata: {
+                          style,
+                        },
+                      },
+                    ],
+                  },
+                ],
+                config: {
+                  responseModalities: ['AUDIO'],
+                  speechConfig: {
+                    voiceConfig: {
+                      prebuiltVoiceConfig: { voiceName },
+                    },
+                  },
+                },
+              });
+
+              const base64Audio =
+                response.candidates?.[0]?.content?.parts?.[0]?.inlineData?.data || '';
+              if (base64Audio) {
+                if (ttsAudioCache.size >= MAX_TTS_CACHE_ITEMS) {
+                  const oldestKey = ttsAudioCache.keys().next().value;
+                  if (oldestKey) ttsAudioCache.delete(oldestKey);
+                }
+                ttsAudioCache.set(cacheKey, base64Audio);
+                writeDiskTtsCache(cacheKey, base64Audio);
+                return { audioBase64: base64Audio };
+              }
+              break;
+            } catch (err: unknown) {
+              if (isQuotaExceededError(err)) {
+                const retryMs = parseRetryDelayMs(err);
+                ttsModelBlockedUntil.set(modelName, Date.now() + retryMs);
+                minRetryAfterMs = Math.min(minRetryAfterMs, retryMs);
+                console.warn(
+                  `[TTS] Quota reached for ${modelName}; switching to fallback for ${Math.round(
+                    retryMs / 60000
+                  )}m.`
+                );
+                break; // Try next TTS model or fall back cleanly to browser speech
+              }
+
+              const status = (err as { status?: number })?.status;
+              const isTransient = status === 500 || status === 502 || status === 503 || status === 504;
+              if (!isTransient || attempt === 1) {
+                console.warn(`[TTS] Model ${modelName} unavailable (${status || 'error'}); falling back.`);
+                break;
+              }
+              await sleep(350);
+            }
+          }
+        }
+
+        return {
+          fallbackToBrowser: true,
+          retryAfterMs: Math.max(60_000, minRetryAfterMs),
+        };
+      })();
+
+      inFlightServerTts.set(cacheKey, pendingPromise);
+      pendingPromise.finally(() => {
+        if (inFlightServerTts.get(cacheKey) === pendingPromise) {
+          inFlightServerTts.delete(cacheKey);
+        }
+      });
+    }
+
+    const result = await pendingPromise;
+    if (result.audioBase64) {
+      res.json({ audioBase64: result.audioBase64, mimeType: 'audio/wav' });
+      return;
+    }
+
+    // Graceful fallback signal — browser Web Speech API takes over with zero error banners
+    res.json({
+      fallbackToBrowser: true,
+      retryAfterMs: result.retryAfterMs || 600_000,
+      reason: 'quota_exceeded',
+    });
+  } catch {
+    res.json({
+      fallbackToBrowser: true,
+      retryAfterMs: 300_000,
+      reason: 'tts_unavailable',
+    });
+  }
+});
+
 app.get('/api/health', (_req: Request, res: Response) => {
   res.json({ ok: true });
 });
+
+app.use(
+  '/audio',
+  express.static(path.resolve(__dirname, 'public/audio'), {
+    maxAge: '7d',
+    etag: true,
+    acceptRanges: true,
+  })
+);
 
 async function startServer() {
   const PORT = Number(process.env.PORT) || 3000;

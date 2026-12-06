@@ -11,7 +11,7 @@ import {
   saveStudentMarks,
   subscribeSchoolMarks,
 } from '../utils/marksStore';
-import { compareStudentNamesAlpha } from '../utils/studentStore';
+import { compareStudentNamesAlpha, getClassesFromRange } from '../utils/studentStore';
 import { distributeSubject100Marks, distributePartB100Marks } from '../utils/marksDistribution';
 import {
   executeReportPrint,
@@ -96,13 +96,26 @@ export const HigherPrimaryCceReportsModal: React.FC<HigherPrimaryCceReportsModal
     return initialTab;
   });
 
-  // Selected Class strictly 6, 7, 8
+  const hpClasses = useMemo(() => {
+    const filtered = getClassesFromRange(schoolRecord?.schoolRange).filter((c) =>
+      ['6', '7', '8'].includes(c)
+    );
+    return filtered.length > 0 ? filtered : (['6', '7', '8'] as StudentClass[]);
+  }, [schoolRecord?.schoolRange]);
+
+  // Selected Class restricted to configured 6-8 classes
   const [selectedClass, setSelectedClass] = useState<string>(() => {
-    if (initialClass && (initialClass === '6' || initialClass === '7' || initialClass === '8')) {
+    if (initialClass && hpClasses.includes(initialClass as StudentClass)) {
       return initialClass;
     }
-    return '6';
+    return hpClasses[0] || '6';
   });
+
+  useEffect(() => {
+    if (!hpClasses.includes(selectedClass as StudentClass)) {
+      setSelectedClass(hpClasses[0] || '6');
+    }
+  }, [hpClasses, selectedClass]);
 
   // Selected Subject for Page 1
   const [selectedSubject, setSelectedSubject] = useState<HpSubjectCode>('FL');
@@ -575,7 +588,7 @@ export const HigherPrimaryCceReportsModal: React.FC<HigherPrimaryCceReportsModal
             <div className="flex items-center gap-1.5 bg-slate-100 px-2.5 py-1 rounded-xl border border-slate-300">
               <span className="text-xs font-black text-slate-700">ತರಗತಿ:</span>
               <div className="flex items-center gap-1">
-                {['6', '7', '8'].map((cls) => (
+                {hpClasses.map((cls) => (
                   <button
                     key={cls}
                     type="button"
